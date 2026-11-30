@@ -103,15 +103,30 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    });
    if(error)return fail(error.message);return NextResponse.json(data,{headers});
   }
+  if(action==='relatorios_operador'||action==='visualizar_relatorio'){
+   const {data:turnos,error}=await admin.from('caixa_turnos').select('id,numero,aberto_em,fechado_em').eq('empresa_id',f.empresaId).eq('funcionario_id',f.funcionarioId).eq('situacao','fechado').order('fechado_em',{ascending:false}).limit(100);
+   if(error)return fail(error.message,500);
+   const ids=(turnos||[]).map(t=>t.id);
+   if(!ids.length)return NextResponse.json({relatorios:[]},{headers});
+   const r=await admin.from('evolux_caixa_revisoes').select('caixa_turno_id,relatorio_visualizado_em').eq('empresa_id',f.empresaId).eq('status','aprovado').in('caixa_turno_id',ids);
+   if(r.error)return fail(r.error.message,500);
+   const mapa=new Map((r.data||[]).map(x=>[x.caixa_turno_id,x.relatorio_visualizado_em]));
+   if(action==='visualizar_relatorio'){
+    const id=String(body.turno_id||'');if(!mapa.has(id))return fail('Relatório não encontrado',404);
+    const u=await admin.from('evolux_caixa_revisoes').update({relatorio_visualizado_em:new Date().toISOString()}).eq('empresa_id',f.empresaId).eq('caixa_turno_id',id).eq('status','aprovado').is('relatorio_visualizado_em',null);
+    if(u.error)return fail(u.error.message,500);return NextResponse.json({ok:true},{headers});
+   }
+   return NextResponse.json({relatorios:(turnos||[]).filter(t=>mapa.has(t.id)).map(t=>({...t,visualizado:!!mapa.get(t.id)}))},{headers});
+  }
   if(action==='comprovante_historico'){
-   if(f.papel!=='administrador')return fail('Somente o administrador pode reimprimir o fechamento completo',403);
    const turnoId=String(body.turno_id||'');
    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(turnoId))return fail('Identificador de turno inválido');
    const {data:turno,error:et}=await admin.from('caixa_turnos')
-    .select('id,numero,empresa_id,funcionario_id,situacao,fechado_em')
+    .select('id,numero,empresa_id,funcionario_id,situacao,fechado_em,aberto_em,saldo_inicial')
     .eq('empresa_id',f.empresaId).eq('id',turnoId).maybeSingle();
    if(et)return fail(et.message,500);
    if(!turno||turno.situacao!=='fechado'||!turno.fechado_em)return fail('Fechamento não encontrado',404);
+   if(f.papel!=='administrador'&&turno.funcionario_id!==f.funcionarioId)return fail('Acesso restrito ao próprio turno',403);
    // A API ja validou o JWT, o PIN e a empresa do administrador.
    // A leitura do registro arquivado ocorre apenas no servidor, por service_role.
    // Nao depende de SELECT/RLS no cliente authenticated.
@@ -141,7 +156,9 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
     if(en)return fail(en.message,500);
     for(const item of funcs||[])nomes.set(item.id,item.nome);
    }
-   return NextResponse.json({turno,contagem,resumo,
+   const emp=await admin.from('empresas').select('razao_social,nome_fantasia,documento').eq('id',f.empresaId).single();
+   if(emp.error)return fail(emp.error.message,500);
+   return NextResponse.json({turno,contagem,resumo,empresa:emp.data,
     operador_nome:turno.funcionario_id?nomes.get(turno.funcionario_id)||'Operador não identificado':'Não identificado (turno antigo)',
     aprovador_nome:contagem.supervisor_funcionario_id?nomes.get(contagem.supervisor_funcionario_id)||'Administrador':'Administrador'
    },{headers});

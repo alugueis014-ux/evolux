@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import RelatoriosConferencia from "./RelatoriosConferencia";
 import ClientesModal from "../dashboard/ClientesModal";
 import ProdutoCadastroRapido from "./ProdutoCadastroRapido";
 import { createClient } from "@supabase/supabase-js";
@@ -1545,6 +1546,7 @@ export default function PDV() {
   </main>;
 
   if (!telaVenda) return <main className="ev-caixa-livre">
+    {empresaId&&usuarioId&&<RelatoriosConferencia turnoId={turno?.id||""} />}
     {erroCaixa && !abertura && <div role="alert" className="ev-caixa-erro">{erroCaixa}</div>}
     {processandoCaixa && !abertura && <div className="ev-caixa-processando">Consultando situação do caixa...</div>}
     {abertura && <div className="ev-turno-overlay">
