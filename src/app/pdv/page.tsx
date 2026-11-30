@@ -1546,7 +1546,6 @@ export default function PDV() {
   </main>;
 
   if (!telaVenda) return <main className="ev-caixa-livre">
-    {empresaId&&usuarioId&&<RelatoriosConferencia turnoId={turno?.id||""} />}
     {erroCaixa && !abertura && <div role="alert" className="ev-caixa-erro">{erroCaixa}</div>}
     {processandoCaixa && !abertura && <div className="ev-caixa-processando">Consultando situação do caixa...</div>}
     {abertura && <div className="ev-turno-overlay">
@@ -1606,6 +1605,7 @@ export default function PDV() {
         <section className="ev-novo-lateral"><div className="ev-novo-secao"><div className="ev-m2-side-heading"><span aria-hidden="true">▱</span><div><h2>Gestão do Caixa</h2><p>Operações e consultas do turno</p></div></div></div><div className="ev-novo-acoes">
           <button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone">▤</span><span><strong>Consulta de vendas</strong><small>Consultar turno e vendas do dia</small></span><em>Consultar →</em></button>
           <button type="button" onClick={abrirCancelamentos} title="Localizar venda para cancelamento"><span className="ev-novo-icone">⇄</span><span><strong>Cancelamento de venda</strong><small>Localizar venda original</small></span><em>Acessar →</em></button>
+    {empresaId&&usuarioId&&<RelatoriosConferencia turnoId={turno?.id||""} />}
           <button type="button" onClick={()=>abrirMovCaixa("sangria")} title="Retirar dinheiro da gaveta"><span className="ev-novo-icone">−</span><span><strong>Sangria</strong><small>Retirada de dinheiro do turno</small></span><em>Registrar →</em></button>
           <button type="button" onClick={()=>abrirMovCaixa("suprimento")} title="Adicionar dinheiro à gaveta"><span className="ev-novo-icone">+</span><span><strong>Suprimento</strong><small>Entrada de dinheiro no turno</small></span><em>Registrar →</em></button>
         </div></section>
