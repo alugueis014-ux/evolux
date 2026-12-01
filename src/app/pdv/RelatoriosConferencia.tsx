@@ -4,7 +4,7 @@ import {useEffect,useState,useRef} from 'react';
 import {createPortal} from 'react-dom';
 import {caixaIndividual} from '@/lib/caixa-individual-client';
 type Turno={id:string;numero:number;aberto_em:string;fechado_em:string;visualizado:boolean};
-type Dados={turno:Turno & {saldo_inicial:number};contagem:Record<string,unknown>;resumo:Record<string,unknown>;empresa:Record<string,unknown>;operador_nome:string;aprovador_nome:string;totais_vendas:Record<string,number>;total_vendas:number};
+type Dados={turno:Turno & {saldo_inicial:number};contagem:Record<string,unknown>;resumo:Record<string,unknown>;empresa:Record<string,unknown>;operador_nome:string;aprovador_nome:string;totais_vendas:Record<string,number>;total_recebimentos?:number;total_vendas:number};
 const dt=(v:string)=>new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
 const br=(v:unknown)=>v==null?'Não disponível':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const n=(v:unknown)=>{if(v==null||!Number.isFinite(Number(v)))throw Error('Valor de conferência indisponível');return Number(v)};
@@ -24,9 +24,9 @@ export default function RelatoriosConferencia({turnoId}:{turnoId:string}){
  <div style={{textAlign:'center'}}><h3>{String(dados.empresa.nome_fantasia||dados.empresa.razao_social||'Empresa')}</h3><strong>FECHAMENTO DE CAIXA</strong></div><hr/>
  <div>Data: {dt(dados.turno.fechado_em)}</div><div>Turno: {dados.turno.numero}</div><div>Operador: {dados.operador_nome}</div><div>Situação: APROVADO</div><hr/>
  <Linha nome="Saldo inicial" valor={dados.turno.saldo_inicial}/><hr/>
- <strong style={{display:'block',textAlign:'center'}}>RESUMO DAS VENDAS</strong>
+ <strong style={{display:'block',textAlign:'center'}}>RESUMO DOS RECEBIMENTOS</strong>
  {([['Dinheiro','dinheiro'],['PIX','pix'],['Cartão de crédito','credito'],['Cartão de débito','debito'],['Cartão sem modalidade','cartao_sem_modalidade'],['Outros','outros']] as const).filter(([,k])=>!['cartao_sem_modalidade','outros'].includes(k)||dados.totais_vendas[k]!==0).map(([nome,k])=><Linha key={k} nome={nome} valor={dados.totais_vendas[k]}/>)}
- <hr/><Linha nome="TOTAL DE VENDAS" valor={dados.total_vendas} destaque/><hr/>
+ <hr/><Linha nome="TOTAL RECEBIDO" valor={dados.total_recebimentos??dados.total_vendas} destaque/><hr/>
  {n(dados.resumo.sangrias??0)!==0&&<Linha nome="Sangrias" valor={dados.resumo.sangrias}/>}
  {n(dados.resumo.suprimentos??0)!==0&&<Linha nome="Suprimentos" valor={dados.resumo.suprimentos}/>}
  {linhas.some(([,e,c])=>Math.round(c*100)!==Math.round(e*100))&&<><strong style={{display:'block',textAlign:'center'}}>CONFERÊNCIA DO CAIXA</strong>{linhas.filter(([,e,c])=>Math.round(c*100)!==Math.round(e*100)).map(([nome,e,c])=>{const dif=Math.round(c*100)-Math.round(e*100);return <div key={nome}><Linha nome={`${nome} esperado`} valor={e}/><Linha nome={`${nome} contado`} valor={c}/><Linha nome={`${dif>0?'SOBRA':'FALTA'} — ${nome}`} valor={Math.abs(dif)/100} destaque/></div>})}<hr/></>}
