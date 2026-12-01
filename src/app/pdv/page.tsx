@@ -210,6 +210,9 @@ export default function PDV() {
   const [trocaPDVQtd,setTrocaPDVQtd]=useState("1");
   const [trocaPDVCondicao,setTrocaPDVCondicao]=useState("bom");
   const [trocaPDVFinalizar,setTrocaPDVFinalizar]=useState(false);
+  const [trocaPDVOcupada,setTrocaPDVOcupada]=useState(false);
+  const trocaPDVLock=useRef(false);
+  const trocaPDVChave=useRef<string|null>(null);
   const [trocaErroPagamento,setTrocaErroPagamento]=useState("");
 
   const [trocaPDVSemVenda,setTrocaPDVSemVenda]=useState(false);
@@ -1202,7 +1205,7 @@ export default function PDV() {
           if(trocaPDVDiferenca>0&&["F1","F2","F3","F4"].includes(e.key)){
             e.preventDefault();if(!e.repeat)focarPagamento(({F1:"dinheiro",F2:"pix",F3:"cartao_debito",F4:"cartao_credito"} as Record<string,string>)[e.key]);return;
           }
-          if(e.key==="F12"){e.preventDefault();if(!e.repeat)setTrocaErroPagamento("Modo de teste: integração financeira pendente.");return;}
+          if(e.key==="F12"){e.preventDefault();if(!e.repeat)void confirmarTrocaPDV();return;}
           return;
         }
         if(cancelamentoAberto){
@@ -1276,7 +1279,7 @@ export default function PDV() {
     };
     window.addEventListener("keydown", atalho);
     return () => window.removeEventListener("keydown", atalho);
-  }, [edicaoQtd,novaQtd,caixaEmConferencia,verificandoConferencia,financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
+  }, [edicaoQtd,novaQtd,caixaEmConferencia,verificandoConferencia,financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, descontoTipo, trocaPDVOcupada, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
 
   useEffect(() => {
     let ativo = true;
@@ -1381,7 +1384,7 @@ export default function PDV() {
   function focarPagamento(campo:string){window.requestAnimationFrame(()=>pagamentoRefs.current[campo]?.focus());}
   function limparPagamentoTroca(){setDescontoPagamento("");setDescontoTipo("valor");setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setTrocaErroPagamento("");setErroPagamento("");}
   function abrirPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(true);}
-  function fecharPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(false);}
+  function fecharPagamentoTroca(){if(trocaPDVLock.current||trocaPDVChave.current)return;limparPagamentoTroca();setTrocaPDVFinalizar(false);}
   function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}setErroPagamento("");setModalOperacao("pagamento");}
   function fecharPagamento(){if(finalizandoRef.current || operacaoEnviada)return;setConfigurandoCartao(null);setModalOperacao(null);}
   async function confirmarPagamento(){
@@ -1621,6 +1624,22 @@ export default function PDV() {
   const trocaRestante=Math.max(0,trocaAReceber-trocaRecebido);
   const trocaTroco=Math.min(centavos(pagamentos.dinheiro),Math.max(0,trocaRecebido-trocaAReceber));
 
+  const trocaPDVPodeConfirmar=!!turno&&!!trocaPDVVenda&&!!trocaPDVItem&&!trocaPDVSemVenda&&trocaPDVDiferenca>=0&&trocaDescontoValido&&trocaPagamentoValido&&trocaRestante===0&&trocaNaoDinheiro<=trocaAReceber&&centavos(pagamentos.debito)===0&&centavos(pagamentos.credito)===0&&!caixaEmConferencia&&!verificandoConferencia;
+  async function confirmarTrocaPDV(){
+    if(!trocaPDVPodeConfirmar||!supabase||!turno||!trocaPDVVenda||!trocaPDVItem||trocaPDVLock.current||trocaPDVChave.current)return;
+    trocaPDVLock.current=true;setTrocaPDVOcupada(true);setTrocaErroPagamento("");
+    try{
+      if(await verificarConferencia(turno.id))throw new Error(avisoConferencia);
+      trocaPDVChave.current=crypto.randomUUID();
+      const {data,error}=await supabase.rpc("evolux_executar_troca_pdv",{p_venda_id:String(trocaPDVVenda.id),p_devolvidos:[{venda_item_id:String(trocaPDVItem.id),quantidade:Number(trocaPDVQtd.replace(",",".")),condicao:trocaPDVCondicao}],p_novos:carrinho.map(l=>({produto_id:l.produto.id,quantidade:l.quantidade})),p_motivo:"Troca de mercadoria pelo PDV",p_caixa_turno_id:turno.id,p_chave_operacao:trocaPDVChave.current,p_desconto:trocaDescontoCentavos/100,p_pagamentos:[{forma:"dinheiro",valor:(centavos(pagamentos.dinheiro)-trocaTroco)/100},{forma:"pix",valor:centavos(pagamentos.pix)/100}].filter(p=>p.valor>0)});
+      if(error){if(error.code==="P0001")trocaPDVChave.current=null;throw new Error(error.message);}
+      if(!data?.sucesso)throw new Error("Resultado incerto. Consulte o administrador antes de repetir.");
+      trocaPDVChave.current=null;limparPagamentoTroca();setTrocaPDVFinalizar(false);setTrocaPDVAtiva(false);setTrocaPDVItem(null);setTrocaPDVVenda(null);setCarrinho([]);setTelaVenda(false);
+      window.alert("Troca registrada: "+String(data.troca_id));
+      const q=await carregarProdutosAtivos(supabase,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");if(!q.error)setProdutos((q.data||[]) as Produto[]);
+    }catch(e){setTrocaErroPagamento((e instanceof Error?e.message:"Falha na troca")+(trocaPDVChave.current?" — Consulte o administrador antes de repetir.":""));}
+    finally{trocaPDVLock.current=false;setTrocaPDVOcupada(false);}
+  }
   // Aguarda a inicialização antes de renderizar a interface operacional.
   // O carregamento usa estilos inline para não exibir o PDV sem CSS durante a transição.
   if (carregando) return <main aria-busy="true" aria-label="Carregando PDV" style={{minHeight:"100dvh",display:"flex",alignItems:"center",justifyContent:"center",background:"#f3f6fc",fontFamily:"Arial, Helvetica, sans-serif",color:"#102650"}}>
@@ -2206,8 +2225,8 @@ export default function PDV() {
         {trocaDestino==="credito"&&!trocaPDVVenda?.cliente_id&&<p className="ev-pag-erro">Para gerar crédito será necessário identificar um cliente.</p>}
       </>:<div className="ev-pag-totais"><div><span>DIFERENÇA FINANCEIRA</span><strong>R$ 0,00</strong></div></div>}
       {trocaErroPagamento&&<p className="ev-pag-erro" role="alert">{trocaErroPagamento}</p>}
-      <p className="ev-pag-nota">MODO DE TESTE — nenhuma movimentação de estoque ou caixa será registrada. A confirmação permanece desabilitada até a integração financeira.</p>
-      <footer><button type="button" onClick={fecharPagamentoTroca}>Voltar à troca (Esc)</button><button type="button" disabled title="Aguardando integração segura com estoque e fechamento de caixa">Confirmar troca (F12)</button></footer>
+      <p className="ev-pag-nota">Troca vinculada à venda original: dinheiro e PIX disponíveis. Cartões, reembolsos e troca sem venda original ainda indisponíveis.</p>
+      <footer><button type="button" onClick={fecharPagamentoTroca}>Voltar à troca (Esc)</button><button type="button" disabled={!trocaPDVPodeConfirmar||trocaPDVOcupada||!!trocaPDVChave.current} onClick={()=>void confirmarTrocaPDV()}>{trocaPDVOcupada?"Registrando...":"Confirmar troca (F12)"}</button></footer>
     </section></div>}
     {modalOperacao&&<div className={`ev-venda-overlay${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-overlay-ajustado":""}`}><section className={`ev-operacao-dialog ev-pagamento-novo${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-compacto":""}`} role="dialog" aria-modal="true" aria-label={modalOperacao==="pagamento"?"Confirmando pagamento":"Troca ou devolução"}>
       <header><h2>{modalOperacao==="pagamento"?"CONFIRMAÇÃO DE PAGAMENTO":"Troca ou devolução"}</h2><button type="button" onClick={()=>{if(vendaConfirmada)novaVendaAposConfirmacao();else fecharPagamento();}} disabled={finalizandoVenda} aria-label="Fechar">×</button></header>
