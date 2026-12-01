@@ -1474,7 +1474,8 @@ export default function PDV() {
       };
       const autorizacao=estoqueAutorizacao.current?.referencia===chaveVendaRef.current?estoqueAutorizacao.current:null;
       const normal=await supabase.rpc("evolux_finalizar_venda",args);
-      let data=normal.data,error=normal.error;
+      let data=normal.data;
+      let error: { message: string; code?: string; details: string; hint: string } | null = normal.error;
       if(autorizacao && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
         const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Sessão expirada.");
         const r=await fetch("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao.id,args})});
