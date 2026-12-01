@@ -1,4 +1,6 @@
 "use client";
+import NumericInput from "../NumericInput";
+
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -123,6 +125,7 @@ export default function PDV() {
   async function abrirConsultaProdutos(){
     setConsultaProdutosAberta(true);
     setConsultaProdutosBusca("");
+    setConsultaProdutosLista([]);
     setConsultaProdutosErro("");
     if(!supabase||!empresaId){setConsultaProdutosErro("Empresa ainda não identificada.");return;}
     setConsultaProdutosCarregando(true);
@@ -541,7 +544,7 @@ export default function PDV() {
   const [historicoDetalheCarregando,setHistoricoDetalheCarregando] = useState(false);
   const [historicoDetalheErro,setHistoricoDetalheErro] = useState("");
   // Etapa 24.4.3.2: correção auditada de pagamentos via RPC segura.
-  const [pinAcao,setPinAcao]=useState<"apagar"|"pagamento"|"cancelar_lancamento"|null>(null);
+  const [pinAcao,setPinAcao]=useState<"apagar"|"pagamento"|"cancelar_lancamento"|"reduzir_quantidade"|null>(null);
   const [pinAdmins,setPinAdmins]=useState<{id:string;nome:string}[]>([]);
   const [pinAdminId,setPinAdminId]=useState("");
   const [pinValor,setPinValor]=useState("");
@@ -612,7 +615,7 @@ export default function PDV() {
     const timer=window.setInterval(()=>void consultar(),3000);void consultar();return()=>{ativo=false;window.clearInterval(timer);};
   },[remota]);
   async function cancelarRemota(){if(!remota||pinProcessando)return;setPinProcessando(true);try{await apiRemota({acao:"cancelar",id:remota.id});setRemota(null);setPinErro("");}catch(e){setPinErro(e instanceof Error?e.message:"Falha ao cancelar.");}finally{setPinProcessando(false);}}
-  async function pedirAutorizacao(acao:"apagar"|"pagamento"|"cancelar_lancamento",produtoId=""){
+  async function pedirAutorizacao(acao:"apagar"|"pagamento"|"cancelar_lancamento"|"reduzir_quantidade",produtoId=""){
     if(!supabase||!empresaId)return;
     setFinanceiraModo(null);setFinanceiraErro("");setPinAcao(acao);setPinItemId(produtoId);setPinValor("");setPinErro("");setPinAdmins([]);setPinAdminId("");setPinMostrar(false);
     try{
@@ -630,16 +633,19 @@ export default function PDV() {
     if(!supabase||!pinAcao||!pinAdminId||pinValor.length<3||pinProcessando||remota)return;
     setPinProcessando(true);setPinErro("");
     try{
-      if(pinAcao==="apagar"||pinAcao==="cancelar_lancamento"){
+      if(pinAcao==="apagar"||pinAcao==="cancelar_lancamento"||pinAcao==="reduzir_quantidade"){
         const {data:{session}}=await supabase.auth.getSession();
         if(!session)throw new Error("Sessão expirada.");
         const resposta=await fetch("/api/autorizacao-admin",{
           method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
-          body:JSON.stringify({empresaId,administradorId:pinAdminId,pin:pinValor,operacao:pinAcao==="apagar"?"apagar_item":"cancelar_lancamento",produtoId:pinAcao==="apagar"?pinItemId:"carrinho"})
+          body:JSON.stringify({empresaId,administradorId:pinAdminId,pin:pinValor,operacao:pinAcao==="cancelar_lancamento"?"cancelar_lancamento":"apagar_item",produtoId:pinAcao==="cancelar_lancamento"?"carrinho":pinItemId})
         });
         const dados=await resposta.json();
         if(!resposta.ok||!dados.ok)throw new Error(dados.error||"Autorização negada.");
-        if(pinAcao==="apagar"){
+        if(pinAcao==="reduzir_quantidade"){
+          if(!reducaoQtd)throw new Error("Redução não selecionada.");
+          aplicarQtd(reducaoQtd);setReducaoQtd(null);
+        }else if(pinAcao==="apagar"){
           setCarrinho(atual=>atual.filter(l=>l.produto.id!==pinItemId));
           setItemSelecionado(null);
         }else{
@@ -997,6 +1003,36 @@ export default function PDV() {
   const [multiplicador,setMultiplicador]=useState(1);
   useEffect(()=>{setMultiplicador(1);setQuantidadePendente("1")},[telaVenda]);
   
+  const [edicaoQtd,setEdicaoQtd]=useState<{id:string;anterior:number;turnoId:string}|null>(null);
+  const [novaQtd,setNovaQtd]=useState("");
+  const [erroQtd,setErroQtd]=useState("");
+  const [reducaoQtd,setReducaoQtd]=useState<{id:string;anterior:number;nova:number;turnoId:string}|null>(null);
+  const estadoQtd=useRef({carrinho,turno,caixaEmConferencia,verificandoConferencia,telaVenda});
+  estadoQtd.current={carrinho,turno,caixaEmConferencia,verificandoConferencia,telaVenda};
+  function aplicarQtd(alvo:{id:string;anterior:number;nova:number;turnoId:string}){
+    const atual=estadoQtd.current;
+    if(!atual.telaVenda||atual.turno?.id!==alvo.turnoId||atual.caixaEmConferencia||atual.verificandoConferencia)throw new Error("Turno indisponível. Tente novamente.");
+    const linha=atual.carrinho.find(l=>l.produto.id===alvo.id);
+    if(!linha||linha.quantidade!==alvo.anterior)throw new Error("O item mudou. Solicite novamente.");
+    setCarrinho(a=>a.map(l=>l.produto.id===alvo.id&&l.quantidade===alvo.anterior?{...l,quantidade:alvo.nova}:l));
+    setItemSelecionado(alvo.id);setErro("");setEdicaoQtd(null);
+  }
+  function abrirEdicaoQtd(id:string|null){
+    if(!id||!turno||!telaVenda||trocaPDVAtiva||modalOperacao||modalCliente||modalPesquisa||produtoPendente||pinAcao||operacaoEnviada||finalizandoRef.current||caixaEmConferencia||verificandoConferencia)return;
+    const l=carrinho.find(x=>x.produto.id===id);if(!l)return;
+    setItemSelecionado(id);setEdicaoQtd({id,anterior:l.quantidade,turnoId:turno.id});setNovaQtd(String(l.quantidade));setErroQtd("");
+  }
+  async function confirmarQtd(){
+    if(!edicaoQtd)return;
+    const n=Number(novaQtd), l=carrinho.find(x=>x.produto.id===edicaoQtd.id);
+    if(!l||!/^\d+$/.test(novaQtd)||!Number.isSafeInteger(n)||n<1||n>99999){setErroQtd("Informe uma quantidade inteira entre 1 e 99999.");return;}
+    if(n>l.quantidade&&n>Number(l.produto.estoque_atual)){setErroQtd("Estoque insuficiente.");return;}
+    const alvo={...edicaoQtd,nova:n};
+    if(n<l.quantidade&&perfilFuncionario!=="administrador"){
+      setReducaoQtd(alvo);setEdicaoQtd(null);await pedirAutorizacao("reduzir_quantidade",l.produto.id);return;
+    }
+    try{aplicarQtd(alvo);}catch(e){setErroQtd(e instanceof Error?e.message:"Falha ao alterar quantidade.");}
+  }
   const [itemSelecionado, setItemSelecionado] = useState<string|null>(null);
   const [modalPesquisa, setModalPesquisa] = useState(false);
   const [produtoPendente, setProdutoPendente] = useState<Produto|null>(null);
@@ -1006,10 +1042,10 @@ export default function PDV() {
   // Devolve o foco após montar a venda ou fechar a consulta, sem roubar
   // o foco do campo de quantidade quando há um produto aguardando inclusão.
   useEffect(()=>{
-    if(!telaVenda||modalCliente||modalPesquisa||modalOperacao||produtoPendente||pinAcao||financeiraPedido||financeiraOcupada||trocaPDVBuscaAberta||trocaPDVFinalizar)return;
+    if(!telaVenda||edicaoQtd||modalCliente||modalPesquisa||modalOperacao||produtoPendente||pinAcao||financeiraPedido||financeiraOcupada||trocaPDVBuscaAberta||trocaPDVFinalizar)return;
     const frame=window.requestAnimationFrame(()=>buscaRef.current?.focus({preventScroll:true}));
     return ()=>window.cancelAnimationFrame(frame);
-  },[telaVenda,modalCliente,modalPesquisa,modalOperacao,produtoPendente,pinAcao,financeiraPedido,financeiraOcupada,trocaPDVBuscaAberta,trocaPDVFinalizar]);
+  },[edicaoQtd,telaVenda,modalCliente,modalPesquisa,modalOperacao,produtoPendente,pinAcao,financeiraPedido,financeiraOcupada,trocaPDVBuscaAberta,trocaPDVFinalizar]);
   const [cadastroRapido,setCadastroRapido] = useState<"produto"|"cliente"|null>(null);
    const [editarRapidoId,setEditarRapidoId] = useState<string|null>(null);
   const [abaBuscaRapida,setAbaBuscaRapida] = useState<"produtos"|"clientes">("produtos");
@@ -1132,6 +1168,7 @@ export default function PDV() {
 
   useEffect(() => {
     const atalho = (e: KeyboardEvent) => {
+      if(edicaoQtd){if(e.key==="Escape"){e.preventDefault();setEdicaoQtd(null);}else if(e.key.startsWith("F"))e.preventDefault();return;}
       if(financeiraPedido||financeiraOcupada){e.preventDefault();return;}
       if(pinAcao){if(["Escape","F9","Delete"].includes(e.key))e.preventDefault();return;}
       if(e.key==="F10" && !e.repeat){
@@ -1213,6 +1250,7 @@ export default function PDV() {
         
         if(e.key==="F2"){e.preventDefault();if(!e.repeat){if(modalCliente){setAbaBuscaRapida("produtos");setIndiceRapido(0);}else{setModalPesquisa(false);void abrirPesquisaCliente();}}return;}
         if(e.key==="F3"){e.preventDefault();if(!e.repeat){if(modalCliente){setAbaBuscaRapida("clientes");setIndiceRapido(0);}else{setModalPesquisa(false);void abrirPesquisaCliente("clientes");}}return;}
+        if(e.key==="F6"&&!modalCliente&&!modalPesquisa&&!produtoPendente){e.preventDefault();if(!e.repeat)abrirEdicaoQtd(itemSelecionado);return;}
         // Navegação do carrinho sem retirar o foco da leitura de códigos.
         if(!modalCliente&&!modalPesquisa&&!produtoPendente&&!operacaoEnviada&&!finalizandoVenda&&
           (e.key==="ArrowUp"||e.key==="ArrowDown")&&carrinho.length&&!e.defaultPrevented){
@@ -1249,7 +1287,7 @@ export default function PDV() {
     };
     window.addEventListener("keydown", atalho);
     return () => window.removeEventListener("keydown", atalho);
-  }, [financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
+  }, [edicaoQtd,novaQtd,caixaEmConferencia,verificandoConferencia,financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
 
   useEffect(() => {
     let ativo = true;
@@ -1603,7 +1641,7 @@ export default function PDV() {
             <div className="ev-turno-campos"><div><small>Turno</small><strong>Próximo turno</strong></div><div><small>Data da abertura</small><strong>{dataAbertura}</strong></div><div><small>Operador</small><strong>{operador}</strong></div></div>
             <form onSubmit={e=>{e.preventDefault();void abrirCaixa()}}>
               <label htmlFor="ev-saldo-inicial">Saldo inicial em caixa (R$)</label>
-              <input id="ev-saldo-inicial" autoFocus inputMode="decimal" value={saldoInicial} onChange={e=>setSaldoInicial(e.target.value)} placeholder="0,00" disabled={processandoCaixa}/>
+              <NumericInput decimalSeparator="," id="ev-saldo-inicial" autoFocus inputMode="decimal" value={saldoInicial} onChange={e=>setSaldoInicial(e.target.value)} placeholder="0,00" disabled={processandoCaixa}/>
               <p className="ev-turno-ajuda">Informe somente o dinheiro disponível na gaveta antes da primeira venda. Se estiver vazia, use 0,00.</p>
               {erroCaixa && <p className="ev-turno-erro" role="alert">{erroCaixa}</p>}
               <div className="ev-turno-acoes"><button type="submit" disabled={processandoCaixa}>{processandoCaixa?"Abrindo caixa...":"Abrir caixa (Enter)"}</button><button type="button" disabled={processandoCaixa} onClick={()=>{setAbertura(null);setErroCaixa("")}}>Cancelar (Esc)</button></div>
@@ -1659,7 +1697,7 @@ export default function PDV() {
       <header className="ev-hist-topo"><div><small>EVOLUX • GESTÃO DO CAIXA</small><h2>{movCaixaTipo==="sangria"?"Sangria de Caixa":"Suprimento de Caixa"}</h2></div><button type="button" disabled={movCaixaSalvando} onClick={()=>setMovCaixaTipo(null)}>✕ Fechar</button></header>
       <form className="ev-hist-corpo" onSubmit={e=>{e.preventDefault();void salvarMovCaixa()}} style={{padding:24}}>
         <p>Turno nº {turno?.numero||"—"} • {operador}</p>
-        <label style={{display:"block",marginBottom:14}}>Valor (R$)<input autoFocus inputMode="decimal" placeholder="0,00" value={movCaixaValor} onChange={e=>{setMovCaixaValor(e.target.value);movCaixaChave.current=null}} disabled={movCaixaSalvando} style={{display:"block",width:"100%",padding:12,marginTop:7,border:"1px solid #c7d5e5",borderRadius:8}}/></label>
+        <label style={{display:"block",marginBottom:14}}>Valor (R$)<NumericInput decimalSeparator="," autoFocus inputMode="decimal" placeholder="0,00" value={movCaixaValor} onChange={e=>{setMovCaixaValor(e.target.value);movCaixaChave.current=null}} disabled={movCaixaSalvando} style={{display:"block",width:"100%",padding:12,marginTop:7,border:"1px solid #c7d5e5",borderRadius:8}}/></label>
         <label style={{display:"block",marginBottom:14}}>Motivo<input placeholder="Descreva a movimentação" maxLength={500} value={movCaixaMotivo} onChange={e=>{setMovCaixaMotivo(e.target.value);movCaixaChave.current=null}} disabled={movCaixaSalvando} style={{display:"block",width:"100%",padding:12,marginTop:7,border:"1px solid #c7d5e5",borderRadius:8}}/></label>
         {movCaixaErro&&<p role="alert" style={{color:"#b42318"}}>{movCaixaErro}</p>}
         <button type="submit" disabled={movCaixaSalvando} style={{background:"#174780",color:"white",padding:"12px 20px",border:0,borderRadius:8,cursor:"pointer"}}>{movCaixaSalvando?"Registrando...":"Confirmar movimentação"}</button>
@@ -1733,7 +1771,7 @@ export default function PDV() {
               <p className="ev-correcao-dica">Preencha as formas utilizadas. Deixe as demais em branco. A soma deve ser exatamente igual ao valor da venda.</p>
               <div className="ev-correcao-formas">
                 {([['dinheiro','Dinheiro'],['pix','PIX'],['debito','Cartão de débito'],['credito','Cartão de crédito']] as const).map(([forma,rotulo])=><div className="ev-correcao-forma" key={forma}>
-                  <label className="ev-correcao-valor">{rotulo}<input inputMode="decimal" value={correcaoValores[forma]} onChange={e=>{setCorrecaoValores(a=>({...a,[forma]:e.target.value}));setCorrecaoErro("");setCorrecaoDetalhesPendentes(false);}} placeholder="0,00" disabled={correcaoSalvando}/></label>
+                  <label className="ev-correcao-valor">{rotulo}<NumericInput decimalSeparator="," inputMode="decimal" value={correcaoValores[forma]} onChange={e=>{setCorrecaoValores(a=>({...a,[forma]:e.target.value}));setCorrecaoErro("");setCorrecaoDetalhesPendentes(false);}} placeholder="0,00" disabled={correcaoSalvando}/></label>
                   {forma==="debito"&&correcaoCentavos(correcaoValores.debito)>0&&<label className="ev-correcao-opcao">Bandeira<select value={correcaoBandeiraDebito} onChange={e=>setCorrecaoBandeiraDebito(e.target.value)} disabled={correcaoSalvando}><option value="visa">Visa</option><option value="mastercard">Mastercard</option><option value="elo">Elo</option></select></label>}
                   {forma==="credito"&&correcaoCentavos(correcaoValores.credito)>0&&<div className="ev-correcao-opcoes"><label className="ev-correcao-opcao">Bandeira<select value={correcaoBandeiraCredito} onChange={e=>setCorrecaoBandeiraCredito(e.target.value)} disabled={correcaoSalvando}><option value="visa">Visa</option><option value="mastercard">Mastercard</option><option value="elo">Elo</option><option value="amex">American Express</option><option value="diners">Diners</option></select></label><label className="ev-correcao-opcao">Parcelas<select value={correcaoParcelas} onChange={e=>setCorrecaoParcelas(Number(e.target.value))} disabled={correcaoSalvando}>{[1,2,3].map(n=><option key={n} value={n}>{n}x</option>)}</select></label></div>}
                 </div>)}
@@ -1754,10 +1792,10 @@ export default function PDV() {
       <section role="dialog" aria-modal="true" aria-label="Autorização do administrador" style={{background:"#fff",borderRadius:16,width:"min(440px,100%)",maxHeight:"94dvh",overflow:"auto",boxShadow:"0 20px 60px #0005"}}>
         <header style={{background:"#102c58",color:"#fff",padding:"16px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
           <strong style={{display:"flex",alignItems:"center",gap:9}}><span aria-hidden="true">🛡</span>Autorização do administrador</strong>
-          <button type="button" aria-label="Fechar" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);}} style={{background:"transparent",border:0,color:"#fff",fontSize:23,cursor:"pointer"}}>×</button>
+          <button type="button" aria-label="Fechar" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);setReducaoQtd(null);}} style={{background:"transparent",border:0,color:"#fff",fontSize:23,cursor:"pointer"}}>×</button>
         </header>
         <div style={{padding:20,display:"grid",gap:14,color:"#14243d"}}>
-          <p style={{margin:0,padding:"10px 12px",background:"#fff4dc",color:"#805000",border:"1px solid #f2d59a",borderRadius:9,fontWeight:600}}>{pinAcao==="apagar"?"Autorizar exclusão do produto lançado.":pinAcao==="cancelar_lancamento"?"Autorizar cancelamento do lançamento atual.":"Autorizar alteração do pagamento da venda."}</p>
+          <p style={{margin:0,padding:"10px 12px",background:"#fff4dc",color:"#805000",border:"1px solid #f2d59a",borderRadius:9,fontWeight:600}}>{pinAcao==="reduzir_quantidade"?`Autorizar redução de ${reducaoQtd?.anterior} para ${reducaoQtd?.nova} unidades.`:pinAcao==="apagar"?"Autorizar exclusão do produto lançado.":pinAcao==="cancelar_lancamento"?"Autorizar cancelamento do lançamento atual.":"Autorizar alteração do pagamento da venda."}</p>
           <label style={{display:"grid",gap:6}}>Administrador
             <select value={pinAdminId} onChange={e=>setPinAdminId(e.target.value)} disabled={pinProcessando||!!remota} style={{padding:11,borderRadius:9,border:"1px solid #bdc9d9"}}>
               {pinAdmins.map(a=><option key={a.id} value={a.id}>{a.nome}</option>)}
@@ -1769,10 +1807,10 @@ export default function PDV() {
               <button type="button" aria-label={pinMostrar?"Ocultar PIN":"Mostrar PIN"} title={pinMostrar?"Ocultar PIN":"Mostrar PIN"} onClick={()=>setPinMostrar(a=>!a)} style={{position:"absolute",right:5,top:5,bottom:5,width:36,display:"grid",placeItems:"center",background:"#edf4ff",color:"#123c78",border:0,borderRadius:7,cursor:"pointer"}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{pinMostrar&&<path d="M3 3l18 18"/>}</svg></button>
             </div>
           </label>
-          {pinAcao==="pagamento"&&<button type="button" disabled={!pinAdminId||pinProcessando||!pagamentoPendente} onClick={()=>{if(!pagamentoPendente)return;setFinanceiraAdmin(pinAdminId);setFinanceiraModo("corrigir_pagamento");setFinanceiraErro("");setPagamentoCredencial(null);void abrirCorrecao(pagamentoPendente);setPagamentoPendente(null);setPinAcao(null);setPinValor("");}}>Autorização remota</button>}{pinAcao!=="pagamento"&&(remota?<div role="status">Aguardando autorização remota... <button type="button" disabled={pinProcessando} onClick={()=>void cancelarRemota()}>Cancelar solicitação</button></div>:<button type="button" disabled={pinProcessando||!pinAdminId} onClick={()=>void solicitarRemota()} style={{padding:11,borderRadius:9,border:"1px solid #b9d3f7",color:"#174b92",background:"#edf4ff",cursor:"pointer",fontWeight:700}}>↗ Solicitar autorização remota</button>)}
+          {pinAcao==="pagamento"&&<button type="button" disabled={!pinAdminId||pinProcessando||!pagamentoPendente} onClick={()=>{if(!pagamentoPendente)return;setFinanceiraAdmin(pinAdminId);setFinanceiraModo("corrigir_pagamento");setFinanceiraErro("");setPagamentoCredencial(null);void abrirCorrecao(pagamentoPendente);setPagamentoPendente(null);setPinAcao(null);setPinValor("");}}>Autorização remota</button>}{pinAcao!=="pagamento"&&pinAcao!=="reduzir_quantidade"&&(remota?<div role="status">Aguardando autorização remota... <button type="button" disabled={pinProcessando} onClick={()=>void cancelarRemota()}>Cancelar solicitação</button></div>:<button type="button" disabled={pinProcessando||!pinAdminId} onClick={()=>void solicitarRemota()} style={{padding:11,borderRadius:9,border:"1px solid #b9d3f7",color:"#174b92",background:"#edf4ff",cursor:"pointer",fontWeight:700}}>↗ Solicitar autorização remota</button>)}
           {pinErro&&<p role="alert" style={{color:"#b42332",margin:0}}>{pinErro}</p>}
           <div style={{display:"flex",justifyContent:"flex-end",gap:10}}>
-            <button type="button" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);}} style={{padding:"10px 15px",borderRadius:9,background:"#fff1f2",color:"#b91c1c",border:"1px solid #fecaca",fontWeight:700}}>Cancelar</button>
+            <button type="button" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);setReducaoQtd(null);}} style={{padding:"10px 15px",borderRadius:9,background:"#fff1f2",color:"#b91c1c",border:"1px solid #fecaca",fontWeight:700}}>Cancelar</button>
             <button type="button" disabled={pinProcessando||!!remota||!pinAdminId||pinValor.length<3} onClick={()=>void confirmarAutorizacao()} style={{padding:"10px 15px",borderRadius:9,background:"#087e43",color:"#fff",border:0,fontWeight:700,opacity:pinProcessando||!!remota||!pinAdminId||pinValor.length<3 ? 0.55 : 1}}>{pinProcessando?"Validando...":"Autorizar"}</button>
           </div>
         </div>
@@ -1931,7 +1969,7 @@ export default function PDV() {
           <p style={{margin:0,fontSize:13,lineHeight:1.5,color:"#516782"}}>Informe os valores efetivamente encontrados. Os valores esperados não serão exibidos ao operador. O fechamento definitivo depende de aprovação.</p>
           {fechamentoCarregando?<p>Consultando situação do turno...</p>:fechamentoStatus?<p role="status" style={{background:"#eaf7ef",color:"#176b43",padding:13,borderRadius:9}}>{fechamentoStatus}</p>:<>
             {([ ["dinheiro","Dinheiro contado na gaveta"],["pix","Total dos comprovantes PIX"],["cartao","Total dos comprovantes de cartão"] ] as const).map(([chave,rotulo])=><label key={chave} style={{display:"grid",gap:7,fontWeight:700,fontSize:13}}>{rotulo} (R$)
-              <input inputMode="decimal" autoComplete="off" placeholder="0,00" value={fechamentoValores[chave]} onChange={e=>setFechamentoValores(v=>({...v,[chave]:e.target.value}))} disabled={fechamentoEnviando} style={{width:"100%",boxSizing:"border-box",padding:12,border:"1px solid #cbd5e1",borderRadius:9,fontSize:16}}/>
+              <NumericInput decimalSeparator="," inputMode="decimal" autoComplete="off" placeholder="0,00" value={fechamentoValores[chave]} onChange={e=>setFechamentoValores(v=>({...v,[chave]:e.target.value}))} disabled={fechamentoEnviando} style={{width:"100%",boxSizing:"border-box",padding:12,border:"1px solid #cbd5e1",borderRadius:9,fontSize:16}}/>
             </label>)}
             <label style={{display:"grid",gap:7,fontWeight:700,fontSize:13}}>Observação (opcional)
               <textarea rows={2} maxLength={1000} value={fechamentoObservacao} onChange={e=>setFechamentoObservacao(e.target.value)} disabled={fechamentoEnviando} style={{width:"100%",boxSizing:"border-box",padding:12,border:"1px solid #cbd5e1",borderRadius:9}}/>
@@ -1945,11 +1983,11 @@ export default function PDV() {
         </div>
       </section>
     </div>}
-    {consultaProdutosAberta&&<div className="ev-venda-overlay" style={{position:"fixed",inset:0,zIndex:3600,background:"rgba(7,22,47,.65)",display:"flex",alignItems:"center",justifyContent:"center",padding:16,boxSizing:"border-box",overflowY:"auto"}} onKeyDown={e=>{if(e.key==="Escape")setConsultaProdutosAberta(false)}}>
+    {consultaProdutosAberta&&<div className="ev-venda-overlay" style={{position:"fixed",inset:0,zIndex:3600,background:"rgba(7,22,47,.65)",display:"flex",alignItems:"center",justifyContent:"center",padding:16,boxSizing:"border-box",overflowY:"auto"}}>
       <section role="dialog" aria-modal="true" aria-label="Consulta de Produtos" style={{width:"min(780px,96vw)",maxHeight:"88dvh",background:"#fff",borderRadius:16,overflow:"hidden",display:"flex",flexDirection:"column",boxShadow:"0 20px 60px #0005"}}>
-        <header style={{background:"#102c58",color:"#fff",padding:"18px 22px",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+        <header style={{background:"#10264C",color:"#fff",padding:"18px 22px",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
           <strong style={{fontSize:20}}>Consulta de Produtos</strong>
-          <button type="button" onClick={()=>setConsultaProdutosAberta(false)} style={{color:"#fff",background:"#ffffff20",border:"1px solid #ffffff55",borderRadius:8,padding:"8px 12px",cursor:"pointer"}}>× Fechar</button>
+          <button type="button" onClick={()=>setConsultaProdutosAberta(false)} aria-label="Fechar consulta de produtos" style={{color:"#fff",background:"#ffffff20",border:"1px solid #ffffff55",borderRadius:8,padding:"8px 12px",cursor:"pointer"}}>×</button>
         </header>
         <div style={{padding:20,overflowY:"auto"}}>
           <label style={{display:"grid",gap:7,fontWeight:700,color:"#193c6b"}}>Buscar produto
@@ -2005,10 +2043,10 @@ export default function PDV() {
             {trocaSucesso&&<p className="ev-canc-sucesso" role="status">{trocaSucesso}</p>}
             {String(cancelamentoVenda.situacao)!=="concluida"?<p className="ev-hist-aviso">Venda cancelada: não pode ser trocada.</p>:<>
             <h3>1. Produtos devolvidos</h3>
-            {trocaCarregando?<p>Consultando quantidades disponíveis...</p>:trocaSaldo.map(i=><div className="ev-troca-item" key={String(i.venda_item_id)}><div><strong>{String(i.descricao)}</strong><small>Disponível: {Number(i.quantidade_disponivel)} de {Number(i.quantidade_vendida)} unidades</small></div><label>Qtd.<input type="number" min="0" max={Number(i.quantidade_disponivel)} step="0.001" value={trocaQuantidades[String(i.venda_item_id)]||""} onChange={e=>{setTrocaQuantidades(a=>({...a,[String(i.venda_item_id)]:e.target.value}));trocaChaveRef.current=null;}} disabled={trocaSalvando||!!trocaSucesso}/></label><label>Condição<select value={trocaCondicoes[String(i.venda_item_id)]||"bom"} onChange={e=>setTrocaCondicoes(a=>({...a,[String(i.venda_item_id)]:e.target.value}))} disabled={trocaSalvando||!!trocaSucesso}><option value="bom">Bom (volta ao estoque)</option><option value="danificado">Danificado (separado)</option><option value="analise">Em análise (separado)</option></select></label></div>)}
+            {trocaCarregando?<p>Consultando quantidades disponíveis...</p>:trocaSaldo.map(i=><div className="ev-troca-item" key={String(i.venda_item_id)}><div><strong>{String(i.descricao)}</strong><small>Disponível: {Number(i.quantidade_disponivel)} de {Number(i.quantidade_vendida)} unidades</small></div><label>Qtd.<NumericInput scale={3} decimalSeparator="." type="number" min="0" max={Number(i.quantidade_disponivel)} step="0.001" value={trocaQuantidades[String(i.venda_item_id)]||""} onChange={e=>{setTrocaQuantidades(a=>({...a,[String(i.venda_item_id)]:e.target.value}));trocaChaveRef.current=null;}} disabled={trocaSalvando||!!trocaSucesso}/></label><label>Condição<select value={trocaCondicoes[String(i.venda_item_id)]||"bom"} onChange={e=>setTrocaCondicoes(a=>({...a,[String(i.venda_item_id)]:e.target.value}))} disabled={trocaSalvando||!!trocaSucesso}><option value="bom">Bom (volta ao estoque)</option><option value="danificado">Danificado (separado)</option><option value="analise">Em análise (separado)</option></select></label></div>)}
             <h3>2. Produtos novos (opcional)</h3>
             <p className="ev-hist-aviso">Bipe o código e pressione Enter ou clique em um resultado. O produto será incluído imediatamente na troca e no cálculo abaixo.</p>
-            <div className="ev-troca-add"><div className="ev-troca-busca"><input type="text" autoComplete="off" aria-label="Buscar produto por código de barras, código interno ou descrição" placeholder="Bipe o código ou digite código / descrição" value={trocaBuscaProduto} onChange={e=>{setTrocaBuscaProduto(e.target.value);setTrocaProdutoEscolhido("");setTrocaSugestoesAbertas(true);}} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();localizarCodigoTroca();}if(e.key==="Escape")setTrocaSugestoesAbertas(false);}} disabled={trocaSalvando||!!trocaSucesso}/>{trocaProdutoEscolhido&&<small className="ev-troca-selecionado">Produto pronto para adicionar</small>}{trocaSugestoesAbertas&&trocaBuscaNormalizada&&<div className="ev-troca-sugestoes" role="listbox">{trocaSugestoes.length?trocaSugestoes.map(p=><button type="button" role="option" aria-selected={false} key={p.id} onClick={()=>selecionarProdutoTroca(p)} disabled={trocaSalvando||!!trocaSucesso}><strong>{p.codigo} — {p.descricao}</strong><small>{dinheiro(Number(p.preco_venda))} · Estoque {p.estoque_atual}</small></button>):<div className="ev-troca-sem-resultado">Nenhum produto encontrado</div>}</div>}</div><input type="number" aria-label="Quantidade do produto novo" min="0.001" step="0.001" value={trocaQuantidadeNova} onChange={e=>setTrocaQuantidadeNova(e.target.value)} disabled={trocaSalvando||!!trocaSucesso}/><button type="button" onClick={adicionarProdutoTroca} disabled={trocaSalvando||!!trocaSucesso}>Adicionar</button></div>
+            <div className="ev-troca-add"><div className="ev-troca-busca"><input type="text" autoComplete="off" aria-label="Buscar produto por código de barras, código interno ou descrição" placeholder="Bipe o código ou digite código / descrição" value={trocaBuscaProduto} onChange={e=>{setTrocaBuscaProduto(e.target.value);setTrocaProdutoEscolhido("");setTrocaSugestoesAbertas(true);}} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();localizarCodigoTroca();}if(e.key==="Escape")setTrocaSugestoesAbertas(false);}} disabled={trocaSalvando||!!trocaSucesso}/>{trocaProdutoEscolhido&&<small className="ev-troca-selecionado">Produto pronto para adicionar</small>}{trocaSugestoesAbertas&&trocaBuscaNormalizada&&<div className="ev-troca-sugestoes" role="listbox">{trocaSugestoes.length?trocaSugestoes.map(p=><button type="button" role="option" aria-selected={false} key={p.id} onClick={()=>selecionarProdutoTroca(p)} disabled={trocaSalvando||!!trocaSucesso}><strong>{p.codigo} — {p.descricao}</strong><small>{dinheiro(Number(p.preco_venda))} · Estoque {p.estoque_atual}</small></button>):<div className="ev-troca-sem-resultado">Nenhum produto encontrado</div>}</div>}</div><NumericInput scale={3} decimalSeparator="." type="number" aria-label="Quantidade do produto novo" min="0.001" step="0.001" value={trocaQuantidadeNova} onChange={e=>setTrocaQuantidadeNova(e.target.value)} disabled={trocaSalvando||!!trocaSucesso}/><button type="button" onClick={adicionarProdutoTroca} disabled={trocaSalvando||!!trocaSucesso}>Adicionar</button></div>
             {trocaNovos.length===0&&<p className="ev-hist-aviso">Nenhum produto novo adicionado. A conferência abaixo considera apenas os itens já incluídos.</p>}
             {trocaNovos.map((n,i)=><div className="ev-troca-novo" key={i}><span>{produtos.find(p=>p.id===n.produto_id)?.descricao||"Produto"} × {n.quantidade}</span><button type="button" onClick={()=>setTrocaNovos(a=>a.filter((_,j)=>i!==j))} disabled={trocaSalvando||!!trocaSucesso}>Remover</button></div>)}
             <h3>3. Conferência financeira</h3>
@@ -2063,17 +2101,30 @@ export default function PDV() {
 <div className="ev-logo-empresa">{(()=>{const logo=dadosEmpresaCupom.logo_url||dadosEmpresaCupom.logomarca_url;return typeof logo==="string"&&/^https?:\/\//i.test(logo)?<img src={logo} alt={empresa}/>:<span>{empresa}</span>})()}</div><div className="ev-venda-logo">EVOLU<span>X</span></div><div className="ev-contagem-lateral"><strong>ITENS & LANÇAMENTOS</strong><span>{carrinho.length} itens • {unidades} unidades</span></div></aside><div className="ev-nova-direita">      <section className="ev-venda-info ev-venda-info-alinhada"><div className="ev-info-titulo">INFORMAÇÕES DA VENDA</div><div className="ev-info-cliente"><span>CLIENTE: </span><strong>{clienteSelecionado ? nomeCliente(clienteSelecionado) : "PARA INFORMAR PRESSIONE (F3)"}</strong></div><div className="ev-info-dados"><span>DATA<strong>{dataAtual}</strong></span><span>CONTROLE<strong>{numeroControle?numeroControle.padStart(6,"0"):"SEM CONTROLE"}</strong></span><span>TERMINAL<strong>01</strong></span><span>TURNO<strong>{turno ? String(turno.numero).padStart(2,"0") : "NÃO ABERTO"}</strong></span><span>OPERADOR<strong>{operador}</strong></span></div></section>{(()=>{const l=carrinho.find(x=>x.produto.id===itemSelecionado);if(!l)return null;const saldo=Number(l.produto.estoque_atual)-l.quantidade;return <section className="ev-destaque ev-destaque-horizontal"><div className="ev-destaque-identificacao"><div className="ev-destaque-cabecalho"><small>ITEM EM DESTAQUE</small><div className="ev-destaque-estoque"><small>RESTAM NO ESTOQUE:</small><b style={{color:saldo>0?"#087020":"#b42318"}}>{saldo}</b></div></div><strong className="ev-destaque-nome">{l.produto.descricao}</strong></div><div className="ev-destaque-calculo"><strong>{dinheiro(Number(l.produto.preco_venda))}</strong><small>UN</small><b>×</b><strong>{l.quantidade}</strong><b>=</b><strong>{dinheiro(l.quantidade*Number(l.produto.preco_venda))}</strong></div></section>})()}<section className="ev-venda-lancamentos"><div className="ev-venda-abas"><span className="ev-venda-aba-fixa">{trocaPDVAtiva?"⇄ MODO TROCA · F7":"▥ PRODUTOS"}</span></div><div className="ev-venda-itens">{trocaPDVAtiva&&trocaPDVItem&&<div className="ev-venda-linha ev-troca-pdv-devolvido" aria-label="Produto devolvido na troca">
       <div className="ev-venda-linha-topo"><strong>DEVOLUÇÃO — {String(trocaPDVItem.descricao)}</strong><span>{String(produtos.find(p=>p.id===String(trocaPDVItem.produto_id))?.codigo_barras||produtos.find(p=>p.id===String(trocaPDVItem.produto_id))?.codigo||"")}</span></div>
       <div className="ev-venda-linha-baixo"><span className="ev-venda-numero">↩</span><span className="ev-venda-calculo">− {dinheiro(Number(trocaPDVItem.preco_unitario))} <small>UN</small> <b>×</b> <span className="ev-venda-qtd-fixa">{trocaPDVQtd}</span> <b>=</b> <strong>− {dinheiro(trocaPDVValorDevolvido)}</strong></span></div>
-    </div>}{carrinho.map((l,i)=><div key={l.produto.id} className={`ev-venda-linha ${itemSelecionado===l.produto.id?"selecionado":""}`} onClick={()=>setItemSelecionado(l.produto.id)}><div className="ev-venda-linha-topo"><strong>{l.produto.descricao}</strong><span>{l.produto.codigo_barras||l.produto.codigo} <button type="button" className="ev-item-lixeira" aria-label={`Apagar ${l.produto.descricao}`} onClick={e=>{e.stopPropagation();setItemSelecionado(l.produto.id);void removerSelecionado(l.produto.id);}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></button></span></div><div className="ev-venda-linha-baixo"><span className="ev-venda-numero">{i+1}</span><span className="ev-venda-calculo">{dinheiro(Number(l.produto.preco_venda))} <small>UN</small> <b>×</b> <span className="ev-venda-qtd-fixa" aria-label={`Quantidade de ${l.produto.descricao}: ${l.quantidade}`}>{l.quantidade}</span> <b>=</b> <strong>{dinheiro(l.quantidade*Number(l.produto.preco_venda))}</strong></span></div></div>)}</div></section>
+    </div>}{carrinho.map((l,i)=><div key={l.produto.id} className={`ev-venda-linha ${itemSelecionado===l.produto.id?"selecionado":""}`} onClick={()=>setItemSelecionado(l.produto.id)} onDoubleClick={e=>{if(!(e.target as HTMLElement).closest("button"))abrirEdicaoQtd(l.produto.id);}} title="Duplo clique ou F6 para alterar quantidade"><div className="ev-venda-linha-topo"><strong>{l.produto.descricao}</strong><span>{l.produto.codigo_barras||l.produto.codigo} <button type="button" className="ev-item-lixeira" aria-label={`Apagar ${l.produto.descricao}`} onClick={e=>{e.stopPropagation();setItemSelecionado(l.produto.id);void removerSelecionado(l.produto.id);}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></button></span></div><div className="ev-venda-linha-baixo"><span className="ev-venda-numero">{i+1}</span><span className="ev-venda-calculo">{dinheiro(Number(l.produto.preco_venda))} <small>UN</small> <b>×</b> <span className="ev-venda-qtd-fixa" aria-label={`Quantidade de ${l.produto.descricao}: ${l.quantidade}`}>{l.quantidade}</span> <b>=</b> <strong>{dinheiro(l.quantidade*Number(l.produto.preco_venda))}</strong></span></div></div>)}</div></section>
     <div className="ev-venda-totais"><div><strong>{trocaPDVAtiva?(trocaPDVDiferenca>0?"CLIENTE PAGA":trocaPDVDiferenca<0?"CLIENTE RECEBE":"TROCA SEM DIFERENÇA"):"TOTAL DO LANÇAMENTO"}</strong><b>{dinheiro(trocaPDVAtiva?Math.abs(trocaPDVDiferenca):total)}</b></div></div>    </div></div><footer className="ev-venda-footer ev-operacoes-rodape ev-rodape-unificado"><button type="button" className="ev-acao-troca" onClick={iniciarTrocaPDV}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16m-5-5 5 5-5 5M20 17H4m5-5-5 5 5 5"/></svg></span><small>TROCA DE PRODUTOS (F7)</small></button><button type="button" className="ev-acao-apagar" onClick={()=>void removerSelecionado()} disabled={!itemSelecionado}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></span><small>APAGAR ITEM (DEL)</small></button><button type="button" className="ev-venda-concluir" disabled={!trocaPDVAtiva&&!carrinho.length} onClick={abrirPagamento}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4L19 6"/></svg></span><small>{trocaPDVAtiva?"CONFERIR TROCA (F12)":"CONCLUIR VENDA (F12)"}</small></button><button type="button" className="ev-venda-cancelar" onClick={cancelarLancamento} disabled={operacaoEnviada}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span><small>{trocaPDVAtiva?"CANCELAR TROCA (F9)":"CANCELAR LANÇAMENTO (F9)"}</small></button></footer>
     {(financeiraPedido||financeiraOcupada||financeiraErro)&&<div role="dialog" aria-modal="true" style={{position:"fixed",inset:0,zIndex:100001,background:"#071a35aa",display:"grid",placeItems:"center"}}><section style={{width:"min(460px,95%)",background:"white",borderRadius:12,overflow:"hidden",color:"#102c58"}}><header style={{background:"#102c58",color:"white",padding:16,fontWeight:700}}>Autorização remota</header><div style={{padding:20}}><p>{financeiraPedido?"Aguardando decisão do administrador...":financeiraOcupada?"Enviando solicitação...":"Solicitação não concluída."}</p>{financeiraErro&&<p role="alert">{financeiraErro}</p>}{financeiraPedido?<button type="button" onClick={()=>void cancelarFinanceira()}>Cancelar solicitação</button>:!financeiraOcupada&&<button type="button" onClick={()=>setFinanceiraErro("")}>Voltar</button>}</div></section></div>}
+    {edicaoQtd&&<div role="dialog" aria-modal="true" aria-label="Alterar quantidade" style={{position:"fixed",inset:0,zIndex:99998,background:"#071a35aa",display:"grid",placeItems:"center",padding:16}}>
+      <section style={{width:"min(420px,100%)",background:"white",borderRadius:14,overflow:"hidden",color:"#14243d"}}>
+        <header style={{background:"#102c58",color:"white",padding:16,display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong>Alterar quantidade</strong><button type="button" aria-label="Fechar" onClick={()=>setEdicaoQtd(null)} style={{background:"transparent",color:"white",border:0,fontSize:24}}>×</button></header>
+        <form onSubmit={e=>{e.preventDefault();void confirmarQtd();}} style={{padding:20,display:"grid",gap:12}}>
+          <strong>{carrinho.find(l=>l.produto.id===edicaoQtd.id)?.produto.descricao}</strong>
+          <span>Estoque disponível: {carrinho.find(l=>l.produto.id===edicaoQtd.id)?.produto.estoque_atual}</span>
+          <label>Nova quantidade<input autoFocus onFocus={e=>e.currentTarget.select()} inputMode="numeric" value={novaQtd} onChange={e=>{setNovaQtd(e.target.value.replace(/\D/g,"").slice(0,5));setErroQtd("");}} style={{display:"block",width:"100%",padding:12,fontSize:22,border:"1px solid #bdc9d9",borderRadius:8}}/></label>
+          <strong>Total: {dinheiro(Number(novaQtd||0)*Number(carrinho.find(l=>l.produto.id===edicaoQtd.id)?.produto.preco_venda||0))}</strong>
+          {erroQtd&&<p role="alert" style={{color:"#b42332"}}>{erroQtd}</p>}
+          <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}><button type="button" onClick={()=>setEdicaoQtd(null)} style={{padding:12,background:"#fff1f2",color:"#b91c1c",border:0,borderRadius:8}}>Cancelar</button><button type="submit" style={{padding:12,background:"#087e43",color:"white",border:0,borderRadius:8}}>Confirmar alteração</button></div>
+        </form>
+      </section>
+    </div>}
     {pinAcao&&<div style={{position:"fixed",inset:0,zIndex:99999,background:"rgba(6,19,43,.7)",display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
       <section role="dialog" aria-modal="true" aria-label="Autorização do administrador" style={{background:"#fff",borderRadius:16,width:"min(440px,100%)",maxHeight:"94dvh",overflow:"auto",boxShadow:"0 20px 60px #0005"}}>
         <header style={{background:"#102c58",color:"#fff",padding:"16px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
           <strong style={{display:"flex",alignItems:"center",gap:9}}><span aria-hidden="true">🛡</span>Autorização do administrador</strong>
-          <button type="button" aria-label="Fechar" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);}} style={{background:"transparent",border:0,color:"#fff",fontSize:23,cursor:"pointer"}}>×</button>
+          <button type="button" aria-label="Fechar" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);setReducaoQtd(null);}} style={{background:"transparent",border:0,color:"#fff",fontSize:23,cursor:"pointer"}}>×</button>
         </header>
         <div style={{padding:20,display:"grid",gap:14,color:"#14243d"}}>
-          <p style={{margin:0,padding:"10px 12px",background:"#fff4dc",color:"#805000",border:"1px solid #f2d59a",borderRadius:9,fontWeight:600}}>{pinAcao==="apagar"?"Autorizar exclusão do produto lançado.":pinAcao==="cancelar_lancamento"?"Autorizar cancelamento do lançamento atual.":"Autorizar alteração do pagamento da venda."}</p>
+          <p style={{margin:0,padding:"10px 12px",background:"#fff4dc",color:"#805000",border:"1px solid #f2d59a",borderRadius:9,fontWeight:600}}>{pinAcao==="reduzir_quantidade"?`Autorizar redução de ${reducaoQtd?.anterior} para ${reducaoQtd?.nova} unidades.`:pinAcao==="apagar"?"Autorizar exclusão do produto lançado.":pinAcao==="cancelar_lancamento"?"Autorizar cancelamento do lançamento atual.":"Autorizar alteração do pagamento da venda."}</p>
           <label style={{display:"grid",gap:6}}>Administrador
             <select value={pinAdminId} onChange={e=>setPinAdminId(e.target.value)} disabled={pinProcessando||!!remota} style={{padding:11,borderRadius:9,border:"1px solid #bdc9d9"}}>
               {pinAdmins.map(a=><option key={a.id} value={a.id}>{a.nome}</option>)}
@@ -2085,10 +2136,10 @@ export default function PDV() {
               <button type="button" aria-label={pinMostrar?"Ocultar PIN":"Mostrar PIN"} title={pinMostrar?"Ocultar PIN":"Mostrar PIN"} onClick={()=>setPinMostrar(a=>!a)} style={{position:"absolute",right:5,top:5,bottom:5,width:36,display:"grid",placeItems:"center",background:"#edf4ff",color:"#123c78",border:0,borderRadius:7,cursor:"pointer"}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>{pinMostrar&&<path d="M3 3l18 18"/>}</svg></button>
             </div>
           </label>
-          {pinAcao==="pagamento"&&<button type="button" disabled={!pinAdminId||pinProcessando||!pagamentoPendente} onClick={()=>{if(!pagamentoPendente)return;setFinanceiraAdmin(pinAdminId);setFinanceiraModo("corrigir_pagamento");setFinanceiraErro("");setPagamentoCredencial(null);void abrirCorrecao(pagamentoPendente);setPagamentoPendente(null);setPinAcao(null);setPinValor("");}}>Autorização remota</button>}{pinAcao!=="pagamento"&&(remota?<div role="status">Aguardando autorização remota... <button type="button" disabled={pinProcessando} onClick={()=>void cancelarRemota()}>Cancelar solicitação</button></div>:<button type="button" disabled={pinProcessando||!pinAdminId} onClick={()=>void solicitarRemota()} style={{padding:11,borderRadius:9,border:"1px solid #b9d3f7",color:"#174b92",background:"#edf4ff",cursor:"pointer",fontWeight:700}}>↗ Solicitar autorização remota</button>)}
+          {pinAcao==="pagamento"&&<button type="button" disabled={!pinAdminId||pinProcessando||!pagamentoPendente} onClick={()=>{if(!pagamentoPendente)return;setFinanceiraAdmin(pinAdminId);setFinanceiraModo("corrigir_pagamento");setFinanceiraErro("");setPagamentoCredencial(null);void abrirCorrecao(pagamentoPendente);setPagamentoPendente(null);setPinAcao(null);setPinValor("");}}>Autorização remota</button>}{pinAcao!=="pagamento"&&pinAcao!=="reduzir_quantidade"&&(remota?<div role="status">Aguardando autorização remota... <button type="button" disabled={pinProcessando} onClick={()=>void cancelarRemota()}>Cancelar solicitação</button></div>:<button type="button" disabled={pinProcessando||!pinAdminId} onClick={()=>void solicitarRemota()} style={{padding:11,borderRadius:9,border:"1px solid #b9d3f7",color:"#174b92",background:"#edf4ff",cursor:"pointer",fontWeight:700}}>↗ Solicitar autorização remota</button>)}
           {pinErro&&<p role="alert" style={{color:"#b42332",margin:0}}>{pinErro}</p>}
           <div style={{display:"flex",justifyContent:"flex-end",gap:10}}>
-            <button type="button" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);}} style={{padding:"10px 15px",borderRadius:9,background:"#fff1f2",color:"#b91c1c",border:"1px solid #fecaca",fontWeight:700}}>Cancelar</button>
+            <button type="button" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);setReducaoQtd(null);}} style={{padding:"10px 15px",borderRadius:9,background:"#fff1f2",color:"#b91c1c",border:"1px solid #fecaca",fontWeight:700}}>Cancelar</button>
             <button type="button" disabled={pinProcessando||!!remota||!pinAdminId||pinValor.length<3} onClick={()=>void confirmarAutorizacao()} style={{padding:"10px 15px",borderRadius:9,background:"#087e43",color:"#fff",border:0,fontWeight:700,opacity:pinProcessando||!!remota||!pinAdminId||pinValor.length<3 ? 0.55 : 1}}>{pinProcessando?"Validando...":"Autorizar"}</button>
           </div>
         </div>
@@ -2107,7 +2158,7 @@ export default function PDV() {
         {trocaPDVProdutoLivre?<button type="button" style={{width:"100%",padding:12,borderRadius:8,background:"#153967",color:"#fff",cursor:"pointer",border:0,fontWeight:700}} onClick={()=>selecionarTrocaSemVenda(trocaPDVProdutoLivre!)}>Continuar sem venda original — {trocaPDVProdutoLivre.descricao}</button>:<p style={{fontSize:12}}>Pesquise um código exato ou selecione um produto no catálogo para habilitar esta opção.</p>}
       </div>
       <div className="ev-troca-pdv-resultados">{trocaPDVResultados.map(i=><button type="button" key={String(i.id)} onClick={()=>void selecionarDevolucaoPDV(i)} disabled={trocaPDVCarregando}><strong>{String(i.descricao)}</strong><span>Recibo #{String((i.venda as Record<string,unknown>).numero)} · {new Date(String((i.venda as Record<string,unknown>).criada_em)).toLocaleDateString("pt-BR")} · {Number(i.quantidade)} un. · {dinheiro(Number(i.preco_unitario))}/un.</span></button>)}</div>
-      {!trocaPDVCarregando&&trocaPDVBusca&&trocaPDVResultados.length===0&&<p>Pesquise para localizar uma venda correspondente.</p>}</>:<><p><strong>{trocaPDVSemVenda?"SEM VENDA ORIGINAL":`Recibo #${String(trocaPDVVenda?.numero)}`}</strong> · {String(trocaPDVItem.descricao)}</p>{trocaPDVSemVenda?<p>Preço atual de referência: {dinheiro(Number(trocaPDVItem.preco_unitario))}. A operação ainda não será gravada.</p>:<p>Disponível para devolução: {String(trocaPDVItem.saldo)} unidade(s).</p>}<label>Quantidade<input type="number" min="0.001" step="0.001" max={Number(trocaPDVItem.saldo)} value={trocaPDVQtd} onChange={e=>setTrocaPDVQtd(e.target.value)}/></label><p className="ev-troca-pdv-aviso">Somente produtos em condições de venda podem ser trocados. O produto devolvido será considerado em boas condições.</p><button type="button" className="ev-troca-pdv-confirmar" onClick={confirmarDevolucaoPDV}>Continuar na tela de vendas</button><button type="button" onClick={()=>{setTrocaPDVItem(null);setTrocaPDVSemVenda(false);}}>← Escolher outro produto</button></>}
+      {!trocaPDVCarregando&&trocaPDVBusca&&trocaPDVResultados.length===0&&<p>Pesquise para localizar uma venda correspondente.</p>}</>:<><p><strong>{trocaPDVSemVenda?"SEM VENDA ORIGINAL":`Recibo #${String(trocaPDVVenda?.numero)}`}</strong> · {String(trocaPDVItem.descricao)}</p>{trocaPDVSemVenda?<p>Preço atual de referência: {dinheiro(Number(trocaPDVItem.preco_unitario))}. A operação ainda não será gravada.</p>:<p>Disponível para devolução: {String(trocaPDVItem.saldo)} unidade(s).</p>}<label>Quantidade<NumericInput scale={3} decimalSeparator="." type="number" min="0.001" step="0.001" max={Number(trocaPDVItem.saldo)} value={trocaPDVQtd} onChange={e=>setTrocaPDVQtd(e.target.value)}/></label><p className="ev-troca-pdv-aviso">Somente produtos em condições de venda podem ser trocados. O produto devolvido será considerado em boas condições.</p><button type="button" className="ev-troca-pdv-confirmar" onClick={confirmarDevolucaoPDV}>Continuar na tela de vendas</button><button type="button" onClick={()=>{setTrocaPDVItem(null);setTrocaPDVSemVenda(false);}}>← Escolher outro produto</button></>}
       {trocaPDVCarregando&&<p>Consultando vendas...</p>}{trocaPDVErro&&<p className="ev-hist-erro" role="alert">{trocaPDVErro}</p>}
       <p className="ev-troca-pdv-aviso">Modo de teste: nenhuma movimentação será gravada.</p>
     </section></div>}
@@ -2117,7 +2168,7 @@ export default function PDV() {
       <div className="ev-troca-pagamento-origem"><span>Produto devolvido: <strong>{dinheiro(trocaPDVValorDevolvido)}</strong></span><span>Produtos novos: <strong>{dinheiro(total)}</strong></span></div>
       {trocaPDVDiferenca>0?<>
         <p className="ev-pag-instrucao">INFORME OS VALORES RECEBIDOS — PODE UTILIZAR MAIS DE UMA FORMA</p>
-        <div className="ev-pag-campos">{([{"campo":"dinheiro","rotulo":"DINHEIRO","tecla":"F1"},{"campo":"pix","rotulo":"PIX","tecla":"F2"},{"campo":"cartao","rotulo":"CARTÃO CRÉDITO/DÉBITO","tecla":"F3"}] as const).map(f=><label key={f.campo} className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><input ref={el=>{trocaPagamentoRefs.current[f.campo]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" value={trocaPagamento[f.campo]} onChange={e=>{if(/^[\d.,]*$/.test(e.target.value)){setTrocaPagamento(v=>({...v,[f.campo]:e.target.value}));setTrocaErroPagamento("");}}}/></div></label>)}</div>
+        <div className="ev-pag-campos">{([{"campo":"dinheiro","rotulo":"DINHEIRO","tecla":"F1"},{"campo":"pix","rotulo":"PIX","tecla":"F2"},{"campo":"cartao","rotulo":"CARTÃO CRÉDITO/DÉBITO","tecla":"F3"}] as const).map(f=><label key={f.campo} className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{trocaPagamentoRefs.current[f.campo]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" value={trocaPagamento[f.campo]} onChange={e=>{if(/^[\d.,]*$/.test(e.target.value)){setTrocaPagamento(v=>({...v,[f.campo]:e.target.value}));setTrocaErroPagamento("");}}}/></div></label>)}</div>
         <div className="ev-pag-totais"><div><span>TOTAL A PAGAR</span><strong>{dinheiro(trocaAReceber/100)}</strong></div><div><span>TOTAL RECEBIDO</span><strong>{dinheiro(trocaRecebido/100)}</strong></div>{trocaRestante>0&&<div className="ev-pag-restante"><span>RESTANTE</span><strong>{dinheiro(trocaRestante/100)}</strong></div>}<div className="ev-pag-troco"><span>TROCO</span><strong>{dinheiro(trocaTroco/100)}</strong></div></div>
         {!trocaPagamentoValido&&<p className="ev-pag-erro" role="alert">Informe valores com até duas casas decimais.</p>}
         {trocaNaoDinheiro>trocaAReceber&&<p className="ev-pag-erro" role="alert">PIX e cartão não podem ultrapassar a diferença a pagar.</p>}
@@ -2147,16 +2198,16 @@ export default function PDV() {
             <button type="button" disabled={operacaoEnviada} aria-pressed={descontoTipo==="valor"} onClick={()=>{setDescontoTipo("valor");setDescontoPagamento("");setErroPagamento("");}} style={{padding:"8px 14px",borderRadius:8,border:"1px solid #9eb7db",background:descontoTipo==="valor"?"#dbeafe":"white",color:"#102957",fontWeight:700}}>Valor (R$)</button>
             <button type="button" disabled={operacaoEnviada} aria-pressed={descontoTipo==="percentual"} onClick={()=>{setDescontoTipo("percentual");setDescontoPagamento("");setErroPagamento("");}} style={{padding:"8px 14px",borderRadius:8,border:"1px solid #9eb7db",background:descontoTipo==="percentual"?"#dbeafe":"white",color:"#102957",fontWeight:700}}>Percentual (%)</button>
           </div></div>
-          <label className="ev-pag-linha"><span>{descontoTipo==="valor"?"DESCONTO EM REAIS":"DESCONTO EM PORCENTAGEM"}</span><div className="ev-pag-entrada"><span>{descontoTipo==="valor"?"R$":"%"}</span><input ref={el=>{pagamentoRefs.current.desconto=el;}} disabled={operacaoEnviada} inputMode="decimal" aria-label="Desconto" placeholder="0,00" value={descontoPagamento} onChange={e=>{if(!operacaoEnviada&&/^[\d.,]*$/.test(e.target.value)){setErroPagamento("");setDescontoPagamento(e.target.value);}}}/></div></label>
+          <label className="ev-pag-linha"><span>{descontoTipo==="valor"?"DESCONTO EM REAIS":"DESCONTO EM PORCENTAGEM"}</span><div className="ev-pag-entrada"><span>{descontoTipo==="valor"?"R$":"%"}</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current.desconto=el;}} disabled={operacaoEnviada} inputMode="decimal" aria-label="Desconto" placeholder="0,00" value={descontoPagamento} onChange={e=>{if(!operacaoEnviada&&/^[\d.,]*$/.test(e.target.value)){setErroPagamento("");setDescontoPagamento(e.target.value);}}}/></div></label>
           <small>Desconto comercial: {dinheiroCentavos(descontoCentavos)}. O valor cobrado será atualizado antes dos pagamentos.</small>
           {(descontoCentavos>totalCentavos||(descontoTipo==="percentual"&&Number(descontoPagamento.replace(",","."))>100))&&<p role="alert" className="ev-pag-erro">O desconto não pode ultrapassar o total da venda.</p>}
         </div>
         <div className="ev-pag-resumo" style={{background:"#eaf5ee",border:"1px solid #a4d6b2",color:"#12452c"}}><span>TOTAL COM DESCONTO — VALOR A RECEBER</span><strong>{dinheiroCentavos(totalPagarCentavos)}</strong></div>
         <p className="ev-pag-instrucao">2. INFORME OS PAGAMENTOS SOBRE O TOTAL ATUALIZADO — PODE UTILIZAR MAIS DE UMA FORMA</p>
         <div className="ev-pag-campos">
-          {([{"campo":"dinheiro","rotulo":"DINHEIRO","tecla":"F1"},{"campo":"pix","rotulo":"PIX","tecla":"F2"}] as const).map(f=><label key={f.campo} className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><input ref={el=>{pagamentoRefs.current[f.campo]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" value={pagamentos[f.campo]} onChange={e=>alterarPagamento(f.campo,e.target.value)}/></div></label>)}
+          {([{"campo":"dinheiro","rotulo":"DINHEIRO","tecla":"F1"},{"campo":"pix","rotulo":"PIX","tecla":"F2"}] as const).map(f=><label key={f.campo} className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current[f.campo]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" value={pagamentos[f.campo]} onChange={e=>alterarPagamento(f.campo,e.target.value)}/></div></label>)}
           {([{"modalidade":"debito","rotulo":"CARTÃO DE DÉBITO","tecla":"F3"},{"modalidade":"credito","rotulo":"CARTÃO DE CRÉDITO","tecla":"F4"}] as const).map(f=><div key={f.modalidade} style={{display:"grid",gap:5}}>
-            <label className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><input ref={el=>{pagamentoRefs.current["cartao_"+f.modalidade]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" disabled={operacaoEnviada} value={pagamentos[f.modalidade]} onFocus={()=>selecionarModalidadeCartao(f.modalidade)} onChange={e=>alterarPagamento(f.modalidade,e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();if(centavos(e.currentTarget.value)>0&&!operacaoEnviada)abrirConfiguracaoCartao(f.modalidade);}}} onBlur={()=>{if(centavos(pagamentos[f.modalidade])>0&&!cartoesConfigurados[f.modalidade]&&!configurandoCartao&&!operacaoEnviada)abrirConfiguracaoCartao(f.modalidade);}}/></div></label>
+            <label className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current["cartao_"+f.modalidade]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" disabled={operacaoEnviada} value={pagamentos[f.modalidade]} onFocus={()=>selecionarModalidadeCartao(f.modalidade)} onChange={e=>alterarPagamento(f.modalidade,e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();if(centavos(e.currentTarget.value)>0&&!operacaoEnviada)abrirConfiguracaoCartao(f.modalidade);}}} onBlur={()=>{if(centavos(pagamentos[f.modalidade])>0&&!cartoesConfigurados[f.modalidade]&&!configurandoCartao&&!operacaoEnviada)abrirConfiguracaoCartao(f.modalidade);}}/></div></label>
             {centavos(pagamentos[f.modalidade])>0&&<div className="ev-cartao-resumo">
               <span>{f.modalidade==="debito"?`Débito · ${{visa:"Visa",mastercard:"Mastercard",elo:"Elo"}[bandeiraDebito]||bandeiraDebito}`:`Crédito · ${{visa:"Visa",mastercard:"Mastercard",elo:"Elo",amex:"Amex",diners:"Diners"}[bandeiraCredito]||bandeiraCredito} · ${cartaoParcelas}x`}</span>
             </div>}

@@ -1,4 +1,6 @@
 "use client";
+import NumericInput from "../NumericInput";
+
 
 import { useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
@@ -280,7 +282,7 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
              <h3>Conferir preços de venda</h3>
              <p>Confira a conversão das embalagens antes de finalizar. O estoque será movimentado em unidades de venda.</p>
              <div className="ev-price-scroll"><table><thead><tr><th>Produto</th><th>Qtd. XML</th><th>Apresentação</th><th>Entrada (UN)</th><th>Custo/UN</th><th>Venda anterior</th><th>Venda/UN *</th></tr></thead><tbody>
-               {nota.itens.map(i=>{const fator=Number(fatores[i.numero]??"1");return <tr key={i.numero}><td>{i.descricao}<small style={{display:"block",color:"#64748b"}}>XML: {i.unidade||"UN"} · Custo embalagem: {reais(i.valorUnitario)}</small></td><td>{i.quantidade} {i.unidade}</td><td><strong>{fator===1?(i.unidade||"UN"):`CX${fator}`}</strong><small style={{display:"block",color:"#64748b"}}>Definida na etapa 1</small></td><td>{Number.isSafeInteger(fator)&&fator>0?(Number(i.quantidade)*fator).toLocaleString("pt-BR"):"—"}</td><td>{fator>0?reais(String(Number(i.valorUnitario)/fator)):"—"}</td><td>{reais(String(precos[i.numero]?.anterior??0))}</td><td><input aria-label={`Preço de venda por unidade do item ${i.numero}`} type="number" min="0.01" step="0.01" value={precos[i.numero]?.novo??""} onChange={e=>setPrecos(old=>({...old,[i.numero]:{...old[i.numero],novo:e.target.value}}))}/></td></tr>})}
+               {nota.itens.map(i=>{const fator=Number(fatores[i.numero]??"1");return <tr key={i.numero}><td>{i.descricao}<small style={{display:"block",color:"#64748b"}}>XML: {i.unidade||"UN"} · Custo embalagem: {reais(i.valorUnitario)}</small></td><td>{i.quantidade} {i.unidade}</td><td><strong>{fator===1?(i.unidade||"UN"):`CX${fator}`}</strong><small style={{display:"block",color:"#64748b"}}>Definida na etapa 1</small></td><td>{Number.isSafeInteger(fator)&&fator>0?(Number(i.quantidade)*fator).toLocaleString("pt-BR"):"—"}</td><td>{fator>0?reais(String(Number(i.valorUnitario)/fator)):"—"}</td><td>{reais(String(precos[i.numero]?.anterior??0))}</td><td><NumericInput decimalSeparator="." aria-label={`Preço de venda por unidade do item ${i.numero}`} type="number" min="0.01" step="0.01" value={precos[i.numero]?.novo??""} onChange={e=>setPrecos(old=>({...old,[i.numero]:{...old[i.numero],novo:e.target.value}}))}/></td></tr>})}
              </tbody></table></div>
              <p className="ev-conversion-hint">Exemplo: selecione CX12 na coluna Un. da etapa 1 para converter cada caixa em 12 unidades. Se o XML já estiver em unidades, mantenha UN. O custo unitário é calculado automaticamente. Preço de venda nesta etapa é por unidade; preço de venda da caixa será configurado na próxima etapa.</p>
               {!conversoesValidas&&<p className="ev-xml-error">Informe um número inteiro de unidades por embalagem (mínimo 1).</p>}

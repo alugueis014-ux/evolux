@@ -1,4 +1,6 @@
 "use client";
+import NumericInput from "../NumericInput";
+
 import {useEffect,useState,type FormEvent} from "react";
 import {createClient} from "@supabase/supabase-js";
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -52,8 +54,8 @@ export default function ProdutoCadastroRapido({empresaId,onClose,onSaved,produto
  <label className="wide">Descrição do produto *<input autoFocus required maxLength={200} value={form.descricao} onChange={e=>setForm(f=>({...f,descricao:e.target.value}))}/></label>
  <label>Código de barras (EAN/GTIN)<input maxLength={40} value={form.codigo_barras} onChange={e=>setForm(f=>({...f,codigo_barras:e.target.value}))}/></label>
  <label>Unidade<select value={form.unidade} onChange={e=>setForm(f=>({...f,unidade:e.target.value}))}>{["UN","CX","KG","G","LT","ML","PCT","PAR","M","M2"].map(u=><option key={u}>{u}</option>)}</select></label>
- <label>Preço de custo (R$) — referência inicial<input type="number" min="0" step="0.01" required disabled={Boolean(produtoId)} value={form.preco_custo} onChange={e=>setForm(f=>({...f,preco_custo:e.target.value}))}/></label>
- <label>Preço de venda (R$)<input type="number" min="0" step="0.01" required value={form.preco_venda} onChange={e=>setForm(f=>({...f,preco_venda:e.target.value}))}/></label>
+ <label>Preço de custo (R$) — referência inicial<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required disabled={Boolean(produtoId)} value={form.preco_custo} onChange={e=>setForm(f=>({...f,preco_custo:e.target.value}))}/></label>
+ <label>Preço de venda (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={form.preco_venda} onChange={e=>setForm(f=>({...f,preco_venda:e.target.value}))}/></label>
  <label>Estoque<input type="text" value={produtoId?"Preservado (controle por movimentações)":"0"} disabled title="O estoque é controlado pelas movimentações"/></label>
  <label>Situação <span><input type="checkbox" checked={form.ativo} onChange={e=>setForm(f=>({...f,ativo:e.target.checked}))}/> {form.ativo?"Ativo":"Inativo"}</span></label>
  </div>{erro&&<p role="alert" className="erro">{erro}</p>}</form>

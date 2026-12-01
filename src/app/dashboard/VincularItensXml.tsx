@@ -1,4 +1,6 @@
 "use client";
+import NumericInput from "../NumericInput";
+
 import React, { useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -126,7 +128,7 @@ export default function VincularItensXml({empresaId,fornecedorId,itens,onStatusC
        <label>Descrição *<input value={novoForm.descricao} onChange={e=>setNovoForm(v=>({...v,descricao:e.target.value}))}/></label>
        <label>Código de barras (EAN)<input value={novoForm.ean} onChange={e=>setNovoForm(v=>({...v,ean:e.target.value}))}/></label>
        <label>Unidade<input value={novoForm.unidade} onChange={e=>setNovoForm(v=>({...v,unidade:e.target.value}))}/></label>
-       <label>Preço de custo (XML)<input type="number" min="0" step="0.01" value={novoForm.custo} onChange={e=>setNovoForm(v=>({...v,custo:e.target.value}))}/></label>
+       <label>Preço de custo (XML)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" value={novoForm.custo} onChange={e=>setNovoForm(v=>({...v,custo:e.target.value}))}/></label>
        <label>Código do fornecedor<input value={item.codigo} readOnly/></label></div>
        <small>O estoque será atualizado somente ao finalizar a entrada da NF-e.</small><div className="ev-link-new-actions"><button type="button" disabled={criando} onClick={()=>void criarProduto(item)}>{criando?"Cadastrando...":"Salvar e vincular"}</button><button type="button" disabled={criando} onClick={()=>setNovoItem(null)}>Cancelar</button></div>
       </div>}

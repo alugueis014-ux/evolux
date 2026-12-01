@@ -146,3 +146,20 @@ body { background: var(--background); color: var(--foreground); }
 .ev-bol > main { padding: 10px !important; min-height:0; }
 .ev-bol :is(.ev-bol-cards,.ev-bol-fields) { gap: 8px !important; }
 .ev-bol .ev-bol-cards > div { padding: 8px !important; }
+
+/* EVOLUX 1.4 — identidade visual compartilhada */
+:root { --ev-navy:#10264c; --ev-blue:#0866d9; --ev-green:#078443; --ev-red:#b91c2c; --ev-amber:#a16207; --ev-purple:#7654c4; }
+button:not(:disabled), [role="button"]:not([aria-disabled="true"]), select:not(:disabled) { cursor:pointer; }
+button:disabled, input:disabled, select:disabled, [aria-disabled="true"] { cursor:not-allowed; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid #0866d9; outline-offset:2px; }
+:is(.ev-turno-modal > header,.ev-product-heading,.ev-cli-header,.ev-supplier-head,.ev-xml-head,.ev-fin-head,.ev-desp-head,.ev-fp-head,.ev-hist-topo,.ev-correcao-topo,.ev-link-heading,.ev-ne-detail-head,.ev-bol > header,.ev-pdv-cadastro > header,.company-modal-head) { display:flex !important; flex-direction:row !important; align-items:center !important; justify-content:space-between !important; gap:12px; background:var(--ev-navy) !important; color:white !important; text-align:left; }
+:is(.ev-turno-modal > header,.ev-product-heading,.ev-cli-header,.ev-supplier-head,.ev-xml-head,.ev-fin-head,.ev-desp-head,.ev-fp-head,.ev-hist-topo,.ev-correcao-topo,.ev-link-heading,.ev-ne-detail-head,.ev-bol > header,.ev-pdv-cadastro > header,.company-modal-head) :is(h1,h2,h3) { color:white !important; margin:0; }
+.ev-turno-modal > header > div { flex:1; min-width:0; }
+.ev-turno-modal > header > .ev-turno-fechar { margin-left:auto !important; flex:0 0 36px !important; width:36px !important; height:36px !important; color:white !important; }
+.ev-turno-acoes { display:flex !important; gap:10px; justify-content:flex-end; }
+.ev-turno-acoes button { min-height:40px; border-radius:9px !important; }
+.ev-turno-acoes button:first-child { background:var(--ev-green) !important; color:white !important; }
+.ev-turno-acoes button:last-child { background:#fee2e2 !important; color:#991b1b !important; }
+:is(.ev-ne-danger,.ev-troca-pdv-cancelar) { background:#fee2e2 !important; color:#991b1b !important; }
+:is(.ev-confirm-btn,.ev-xml-confirm-supplier,.ev-troca-pdv-confirmar) { background:var(--ev-green) !important; color:white !important; }
+:is(.ev-dashboard,.ev-caixa-livre) :is(input,select,textarea) { font-variant-numeric:tabular-nums; }

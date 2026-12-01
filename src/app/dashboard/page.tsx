@@ -1,4 +1,6 @@
 "use client";
+import NumericInput from "../NumericInput";
+
 import VendasLancamento from "./VendasLancamento";
 import RelatorioVendas from "./RelatorioVendas";
 import RecuperacoesPainel from "./RecuperacoesPainel";
@@ -673,9 +675,9 @@ export default function Dashboard() {
             <label className="ev-wide">Descrição do produto *<input required maxLength={200} value={formProduto.descricao} onChange={e => setFormProduto(f => ({...f, descricao:e.target.value}))} autoFocus /></label>
             <label>Código de barras (EAN/GTIN)<input maxLength={40} value={formProduto.codigo_barras} onChange={e => setFormProduto(f => ({...f, codigo_barras:e.target.value}))} /></label>
             <label>Unidade<select value={formProduto.unidade} onChange={e => setFormProduto(f => ({...f, unidade:e.target.value}))}>{["UN","CX","KG","G","LT","ML","PCT","PAR","M","M2"].map(u => <option key={u}>{u}</option>)}</select></label>
-            <label>Preço de custo (R$) — {editandoId ? "última compra" : "referência inicial"}<input type="number" min="0" step="0.01" required value={formProduto.preco_custo} disabled={Boolean(editandoId)} onChange={e => setFormProduto(f => ({...f, preco_custo:e.target.value}))} /></label>
-            <label>Preço de venda (R$)<input type="number" min="0" step="0.01" required value={formProduto.preco_venda} onChange={e => setFormProduto(f => ({...f, preco_venda:e.target.value}))} /></label>
-            <label>Estoque atual {editandoId ? "(editável)" : "(inicial: 0)"}<input type="number" min="0" step="0.001" value={formProduto.estoque_atual} disabled={!editandoId} onChange={e => setFormProduto(f => ({...f, estoque_atual:e.target.value}))} title={editandoId ? "Informe a quantidade real e pressione F12" : "No novo produto o estoque começa em zero"} /></label>
+            <label>Preço de custo (R$) — {editandoId ? "última compra" : "referência inicial"}<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_custo} disabled={Boolean(editandoId)} onChange={e => setFormProduto(f => ({...f, preco_custo:e.target.value}))} /></label>
+            <label>Preço de venda (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_venda} onChange={e => setFormProduto(f => ({...f, preco_venda:e.target.value}))} /></label>
+            <label>Estoque atual {editandoId ? "(editável)" : "(inicial: 0)"}<NumericInput scale={3} decimalSeparator="." type="number" min="0" step="0.001" value={formProduto.estoque_atual} disabled={!editandoId} onChange={e => setFormProduto(f => ({...f, estoque_atual:e.target.value}))} title={editandoId ? "Informe a quantidade real e pressione F12" : "No novo produto o estoque começa em zero"} /></label>
             <label className="ev-active-label">Situação <span><input type="checkbox" checked={formProduto.ativo} onChange={e => setFormProduto(f => ({...f, ativo:e.target.checked}))} /> {formProduto.ativo ? "Ativo" : "Inativo"}</span></label>
           </div>
           {formErro && <div className="ev-error" role="alert">{formErro}</div>}

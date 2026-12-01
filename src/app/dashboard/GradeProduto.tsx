@@ -1,4 +1,6 @@
 "use client";
+import NumericInput from "../NumericInput";
+
 
 import { useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
@@ -79,8 +81,8 @@ export default function GradeProduto({empresaId, produtoId, precoPadrao}: {empre
       <button type="button" disabled={atributos.length===1} onClick={()=>setAtributos(old=>old.filter((_,j)=>j!==i))}>×</button>
     </div>)}
     <button type="button" onClick={()=>setAtributos(old=>[...old,{nome:"",valor:""}])}>+ Adicionar característica</button>
-    <div className="ev-grade-attribute"><input aria-label="Código de barras da variação" placeholder="Código de barras *" required value={codigo} onChange={e=>setCodigo(e.target.value)}/><input aria-label="Preço da variação" placeholder="Preço próprio (opcional)" value={preco} onChange={e=>setPreco(e.target.value)}/></div>
-    <div className="ev-grade-attribute"><label className="ev-grade-stock-label">Quantidade em estoque *<input type="number" min="0" step="0.001" value={estoque} onChange={e=>setEstoque(e.target.value)}/></label></div>
+    <div className="ev-grade-attribute"><input aria-label="Código de barras da variação" placeholder="Código de barras *" required value={codigo} onChange={e=>setCodigo(e.target.value)}/><NumericInput decimalSeparator="," aria-label="Preço da variação" placeholder="Preço próprio (opcional)" value={preco} onChange={e=>setPreco(e.target.value)}/></div>
+    <div className="ev-grade-attribute"><label className="ev-grade-stock-label">Quantidade em estoque *<NumericInput scale={3} decimalSeparator="." type="number" min="0" step="0.001" value={estoque} onChange={e=>setEstoque(e.target.value)}/></label></div>
     <label className="ev-grade-active"><input type="checkbox" checked={ativo} onChange={e=>setAtivo(e.target.checked)}/> Variação ativa</label>
     {erro&&<p role="alert" className="ev-grade-error">{erro}</p>}
     <div className="ev-grade-buttons"><button type="button" disabled={salvando} onClick={()=>void salvar()}>{salvando?"Salvando...":editando?"Salvar variação":"Adicionar variação"}</button>{editando&&<button type="button" onClick={limpar}>Cancelar edição</button>}</div>
