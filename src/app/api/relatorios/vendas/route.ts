@@ -21,7 +21,7 @@ export async function GET(req:NextRequest){
  for(const [t,cols,dest] of [['venda_itens','id,venda_id,produto_id,descricao,quantidade,subtotal,custo_unitario',itens],['venda_pagamentos','id,venda_id,forma,modalidade,valor',pagamentos]] as const){for(let o=0;;o+=500){const r=await c.admin.from(t).select(cols).in('venda_id',ids).order('id').range(o,o+499);if(r.error)throw r.error;dest.push(...(r.data as unknown as Record<string,unknown>[]));if(r.data.length<500)break;}}
  }
  async function cadastro(t:string,cols:string){const rows=[];for(let o=0;;o+=500){const r=await c!.admin.from(t).select(cols).eq('empresa_id',f!.empresaId).order('id').range(o,o+499);if(r.error)throw r.error;rows.push(...r.data);if(r.data.length<500)return rows;}}
- const [clientes,turnos,funcionarios]=await Promise.all([cadastro('clientes','id,nome'),cadastro('caixa_turnos','id,numero,funcionario_id'),cadastro('evolux_funcionarios','id,nome')]);
+ const [clientes,turnos,funcionarios]=await Promise.all([cadastro('clientes','id,nome'),cadastro('caixa_turnos','id,numero,funcionario_id,situacao'),cadastro('evolux_funcionarios','id,nome')]);
  const emp=await c.admin.from('empresas').select('razao_social,nome_fantasia,documento').eq('id',f.empresaId).maybeSingle();
  return NextResponse.json({registros,itens,pagamentos,clientes,turnos,funcionarios,empresa:emp.error||!emp.data?[]:[emp.data]},{headers:{'Cache-Control':'no-store'}});
  }catch(error){unstable_rethrow(error);console.error("[Relatório de vendas]",error);return NextResponse.json({error:'Falha ao consultar vendas. '+(typeof error==='object'&&error!==null&&'code' in error?String(error.code):'Erro interno')},{status:500});}
