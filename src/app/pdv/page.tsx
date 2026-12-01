@@ -547,7 +547,8 @@ export default function PDV() {
   const [historicoDetalheCarregando,setHistoricoDetalheCarregando] = useState(false);
   const [historicoDetalheErro,setHistoricoDetalheErro] = useState("");
   // Etapa 24.4.3.2: correção auditada de pagamentos via RPC segura.
-  const [pinAcao,setPinAcao]=useState<"apagar"|"pagamento"|"cancelar_lancamento"|"reduzir_quantidade"|null>(null);
+  const [pinAcao,setPinAcao]=useState<"apagar"|"pagamento"|"cancelar_lancamento"|"reduzir_quantidade"|"vender_sem_estoque"|null>(null);
+  const estoqueAutorizacao=useRef<{id:string;referencia:string}|null>(null);
   const [pinAdmins,setPinAdmins]=useState<{id:string;nome:string}[]>([]);
   const [pinAdminId,setPinAdminId]=useState("");
   const [pinValor,setPinValor]=useState("");
@@ -599,15 +600,16 @@ export default function PDV() {
   },[financeiraPedido]);
   async function cancelarFinanceira(){if(!financeiraPedido||financeiraLock.current)return;financeiraLock.current=true;try{await apiRemota({acao:"cancelar",id:financeiraPedido.id});setFinanceiraPedido(null);setFinanceiraErro("");}catch(e){setFinanceiraErro(e instanceof Error?e.message:"Falha ao cancelar.");}finally{financeiraLock.current=false;}}
   async function solicitarRemota(){
-    if(pinProcessando||remota||!pinAdminId||(pinAcao!=="apagar"&&pinAcao!=="cancelar_lancamento"))return;
+    if(pinProcessando||remota||!pinAdminId||(pinAcao!=="apagar"&&pinAcao!=="cancelar_lancamento"&&pinAcao!=="vender_sem_estoque"))return;
     setPinProcessando(true);setPinErro("");
-    try{const operacao=pinAcao==="apagar"?"apagar_item":"cancelar_lancamento",referencia=pinAcao==="apagar"?pinItemId:"carrinho",dados=dadosRemotos();const r=await apiRemota({acao:"solicitar",administradorId:pinAdminId,operacao,referencia,dados});setRemota({id:r.solicitacao.id,operacao,referencia,dados});}catch(e){setPinErro(e instanceof Error?e.message:"Falha na solicitação.");}finally{setPinProcessando(false);}
+    try{const operacao=pinAcao==="vender_sem_estoque"?"vender_sem_estoque":pinAcao==="apagar"?"apagar_item":"cancelar_lancamento",referencia=pinAcao==="vender_sem_estoque"?chaveVendaRef.current!:pinAcao==="apagar"?pinItemId:"carrinho",dados=dadosRemotos();const r=await apiRemota({acao:"solicitar",administradorId:pinAdminId,operacao,referencia,dados});setRemota({id:r.solicitacao.id,operacao,referencia,dados});}catch(e){setPinErro(e instanceof Error?e.message:"Falha na solicitação.");}finally{setPinProcessando(false);}
   }
   useEffect(()=>{
     if(!remota)return;let ativo=true;let ocupado=false;
     async function consultar(){if(!ativo||ocupado||!remota)return;ocupado=true;
       try{const r=await apiRemota(undefined,remota.id);if(!ativo)return;const status=r.solicitacoes[0]?.status;
         if(status==="aprovada"){
+          if(remota.operacao==="vender_sem_estoque"){estoqueAutorizacao.current={id:remota.id,referencia:remota.referencia};setRemota(null);setPinAcao(null);setPinValor("");setPinErro("");setErroPagamento("Autorização aprovada. Confirme o pagamento novamente.");return;}
           if(JSON.stringify(dadosRemotosRef.current())!==JSON.stringify(remota.dados)){await apiRemota({acao:"cancelar",id:remota.id});if(ativo){setRemota(null);setPinErro("O lançamento mudou. Solicite novamente.");}return;}
           await apiRemota({acao:"consumir",...remota});if(!ativo)return;
           if(JSON.stringify(dadosRemotosRef.current())!==JSON.stringify(remota.dados)){setRemota(null);setPinErro("O lançamento mudou. Solicite novamente.");return;}
@@ -618,7 +620,7 @@ export default function PDV() {
     const timer=window.setInterval(()=>void consultar(),3000);void consultar();return()=>{ativo=false;window.clearInterval(timer);};
   },[remota]);
   async function cancelarRemota(){if(!remota||pinProcessando)return;setPinProcessando(true);try{await apiRemota({acao:"cancelar",id:remota.id});setRemota(null);setPinErro("");}catch(e){setPinErro(e instanceof Error?e.message:"Falha ao cancelar.");}finally{setPinProcessando(false);}}
-  async function pedirAutorizacao(acao:"apagar"|"pagamento"|"cancelar_lancamento"|"reduzir_quantidade",produtoId=""){
+  async function pedirAutorizacao(acao:"apagar"|"pagamento"|"cancelar_lancamento"|"reduzir_quantidade"|"vender_sem_estoque",produtoId=""){
     if(!supabase||!empresaId)return;
     setFinanceiraModo(null);setFinanceiraErro("");setPinAcao(acao);setPinItemId(produtoId);setPinValor("");setPinErro("");setPinAdmins([]);setPinAdminId("");setPinMostrar(false);
     try{
@@ -636,7 +638,12 @@ export default function PDV() {
     if(!supabase||!pinAcao||!pinAdminId||pinValor.length<3||pinProcessando||remota)return;
     setPinProcessando(true);setPinErro("");
     try{
-      if(pinAcao==="apagar"||pinAcao==="cancelar_lancamento"||pinAcao==="reduzir_quantidade"){
+      if(pinAcao==="vender_sem_estoque"){
+        const {data:{session}}=await supabase.auth.getSession();if(!session||!chaveVendaRef.current)throw new Error("Sessão ou venda indisponível.");
+        const r=await fetch("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"pin",administradorId:pinAdminId,pin:pinValor,referencia:chaveVendaRef.current,dados:{turno:turno?.id,itens:carrinho.map(l=>({id:l.produto.id,quantidade:l.quantidade,estoque:Number(l.produto.estoque_atual)}))}})});
+        const d=await r.json();if(!r.ok||!d.id)throw new Error(d.error||"Autorização negada.");
+        estoqueAutorizacao.current={id:d.id,referencia:chaveVendaRef.current};setErroPagamento("Autorização aprovada. Confirme o pagamento novamente.");
+      }else if(pinAcao==="apagar"||pinAcao==="cancelar_lancamento"||pinAcao==="reduzir_quantidade"){
         const {data:{session}}=await supabase.auth.getSession();
         if(!session)throw new Error("Sessão expirada.");
         const resposta=await fetch("/api/autorizacao-admin",{
@@ -790,7 +797,7 @@ export default function PDV() {
       setHistoricoPagamentosErro("");
       if(!vendas.length){setHistoricoPagamentosLista(tp);return;}
       const ids=vendas.map(v=>String(v.id||"")).filter(Boolean);
-      const consulta=await supabase.from("venda_pagamentos").select("id,venda_id,forma,valor").in("venda_id",ids);
+      const consulta=await supabase.from("venda_pagamentos").select("id,venda_id,forma,valor,modalidade").in("venda_id",ids);
       if(consulta.error){setHistoricoPagamentosLista([]);setHistoricoPagamentosErro("Não foi possível consultar as formas de pagamento: "+consulta.error.message);}
       else setHistoricoPagamentosLista([...((consulta.data||[]) as Record<string,unknown>[]),...tp]);
     }catch(e){setHistoricoErro(e instanceof Error?e.message:"Não foi possível consultar as vendas.");}
@@ -950,6 +957,21 @@ export default function PDV() {
     return !termo||historicoNumero(v).toLocaleLowerCase("pt-BR").includes(termo)||String(historicoCampo(v,"cliente_nome","nome_cliente")||"").toLocaleLowerCase("pt-BR").includes(termo);
   }).sort((a,b)=>new Date(historicoData(b)).getTime()-new Date(historicoData(a)).getTime());
   const historicoTotal=historicoFiltrado.reduce((a,v)=>a+historicoValor(v,"total","valor_total"),0);
+  const historicoTotaisForma = {dinheiro:0,pix:0,debito:0,credito:0,cartao:0,outros:0};
+  let historicoSemPagamento = false;
+  for(const v of historicoFiltrado){
+    if(String(v.situacao)!=="concluida")continue;
+    const pagamentos=historicoPagamentosLista.filter(p=>String(p.venda_id)===String(v.id));
+    if(!pagamentos.length&&historicoValor(v,"total","valor_total")>0)historicoSemPagamento=true;
+    for(const p of pagamentos){
+      const forma=String(p.forma||"");
+      const modalidade=String(p.modalidade||"");
+      const chave=forma==="cartao"?(modalidade==="debito"||modalidade==="credito"?modalidade:"cartao"):forma==="dinheiro"||forma==="pix"||forma==="debito"||forma==="credito"?forma:"outros";
+      historicoTotaisForma[chave]+=Math.round(Number(p.valor||0)*100);
+    }
+    if(v.operacao!=="troca"&&pagamentos.some(p=>p.forma==="dinheiro"))historicoTotaisForma.dinheiro-=Math.round(historicoValor(v,"troco")*100);
+  }
+
 
   const [operador, setOperador] = useState("ADMINISTRADOR");
   const [perfilFuncionario, setPerfilFuncionario] = useState<"administrador"|"vendedor"|null>(null);
@@ -1037,7 +1059,7 @@ export default function PDV() {
     if(!edicaoQtd)return;
     const n=Number(novaQtd), l=carrinho.find(x=>x.produto.id===edicaoQtd.id);
     if(!l||!/^\d+$/.test(novaQtd)||!Number.isSafeInteger(n)||n<1||n>99999){setErroQtd("Informe uma quantidade inteira entre 1 e 99999.");return;}
-    if(n>l.quantidade&&n>Number(l.produto.estoque_atual)){setErroQtd("Estoque insuficiente.");return;}
+    if(trocaPDVAtiva&&n>l.quantidade&&n>Number(l.produto.estoque_atual)){setErroQtd("Estoque insuficiente.");return;}
     const alvo={...edicaoQtd,nova:n};
     if(n<l.quantidade&&perfilFuncionario!=="administrador"){
       setReducaoQtd(alvo);setEdicaoQtd(null);await pedirAutorizacao("reduzir_quantidade",l.produto.id);return;
@@ -1047,6 +1069,41 @@ export default function PDV() {
   const [itemSelecionado, setItemSelecionado] = useState<string|null>(null);
   const [modalPesquisa, setModalPesquisa] = useState(false);
   const [produtoPendente, setProdutoPendente] = useState<Produto|null>(null);
+  // Sincroniza catálogo sem substituir preços já lançados nem quantidades da venda.
+  useEffect(()=>{
+    if(!supabase||!empresaId)return;
+    const db=supabase;let ativo=true;let ocupado=false;
+    async function sincronizar(){
+      if(!ativo||ocupado)return;
+      ocupado=true;
+      try{
+        const q=await carregarProdutosAtivos(db,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");
+        if(!ativo||q.error)return;
+        setProdutos((q.data||[]) as Produto[]);
+      }catch{ /* Mantém a última consulta válida; próxima tentativa em 5 segundos. */ }
+      finally{ocupado=false;}
+    }
+    const foco=()=>{void sincronizar();};
+    const timer=window.setInterval(foco,5000);
+    window.addEventListener("focus",foco);
+    document.addEventListener("visibilitychange",foco);
+    void sincronizar();
+    return()=>{ativo=false;window.clearInterval(timer);window.removeEventListener("focus",foco);document.removeEventListener("visibilitychange",foco);};
+  },[empresaId]);
+  useEffect(()=>{
+    const mapa=new Map(produtos.map(p=>[p.id,p]));
+    const atualizar=(p:Produto):Produto=>{
+      const novo=mapa.get(p.id);
+      return novo&&novo.estoque_atual!==p.estoque_atual?{...p,estoque_atual:novo.estoque_atual}:p;
+    };
+    setCarrinho(atual=>{
+      const novo=atual.map(l=>{const p=atualizar(l.produto);return p===l.produto?l:{...l,produto:p};});
+      return novo.some((l,i)=>l!==atual[i])?novo:atual;
+    });
+    setProdutoPendente(p=>p?atualizar(p):p);
+    setConsultaProdutosLista(atual=>atual.map(atualizar));
+  },[produtos]);
+
   const [quantidadePendente, setQuantidadePendente] = useState("1");
   const quantidadeRef = useRef<HTMLInputElement>(null);
   const [modalCliente,setModalCliente] = useState(false);
@@ -1396,7 +1453,7 @@ export default function PDV() {
   function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}setErroPagamento("");setModalOperacao("pagamento");}
   function fecharPagamento(){if(finalizandoRef.current || operacaoEnviada)return;setConfigurandoCartao(null);setModalOperacao(null);}
   async function confirmarPagamento(){
-    if(finalizandoRef.current || configurandoCartao || vendaConfirmada || !pagamentoValido || !supabase || !empresaId || !turno)return;
+    if(pinAcao || finalizandoRef.current || configurandoCartao || vendaConfirmada || !pagamentoValido || !supabase || !empresaId || !turno)return;
     try{if(await verificarConferencia(turno.id)){setErroPagamento(avisoConferencia);return;}}catch(e){setErroPagamento(e instanceof Error?e.message:"Não foi possível verificar o turno.");return;}
     if(!chaveVendaRef.current){setErroPagamento("Controle não reservado.");return;}
     finalizandoRef.current=true;
@@ -1404,7 +1461,7 @@ export default function PDV() {
     setErroPagamento("");
     setOperacaoEnviada(true);
     try{
-      const {data,error}=await supabase.rpc("evolux_finalizar_venda",{
+      const args={
         p_empresa_id:empresaId,
         p_caixa_turno_id:turno.id,
         p_cliente_id:clienteSelecionado?.id ? String(clienteSelecionado.id) : null,
@@ -1414,7 +1471,15 @@ export default function PDV() {
           cartoes:{...(centavos(pagamentos.debito)>0?{debito:{valor:centavos(pagamentos.debito)/100,bandeira:bandeiraDebito,parcelas:1}}:{}),
             ...(centavos(pagamentos.credito)>0?{credito:{valor:centavos(pagamentos.credito)/100,bandeira:bandeiraCredito,parcelas:cartaoParcelas}}:{})}},
         p_desconto:descontoCentavos/100
-      });
+      };
+      const autorizacao=estoqueAutorizacao.current?.referencia===chaveVendaRef.current?estoqueAutorizacao.current:null;
+      const normal=await supabase.rpc("evolux_finalizar_venda",args);
+      let data=normal.data,error=normal.error;
+      if(autorizacao && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
+        const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Sessão expirada.");
+        const r=await fetch("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao.id,args})});
+        const d=await r.json();if(!r.ok){error={message:d.error||"Falha na venda autorizada",code:d.codigo,details:"",hint:""};}else {data=d.data;error=null;}
+      }
       if(error){
         // Erros de regra de negócio retornam sem gravar a venda: é seguro corrigir.
         const erroBanco = new Error(error.message) as Error & { codigo?: string };
@@ -1422,6 +1487,7 @@ export default function PDV() {
         throw erroBanco;
       }
       if(!data?.sucesso || !data?.numero)throw new Error("Resposta de confirmação inesperada. Verifique o registro antes de tentar novamente.");
+      estoqueAutorizacao.current=null;
       setVendaConfirmada({
          numero:Number(data.numero),total:Number(data.total ?? totalPagarCentavos/100),
          troco:Number(data.troco ?? trocoCentavos/100),subtotal:Number(data.subtotal ?? total),
@@ -1440,6 +1506,8 @@ export default function PDV() {
       const rejeicaoConfirmada = codigo === "P0001";
       if(rejeicaoConfirmada){
         setOperacaoEnviada(false);
+        estoqueAutorizacao.current=null;
+        if(/estoque insuficiente/i.test(mensagem)){setErroPagamento(mensagem);void pedirAutorizacao("vender_sem_estoque");return;}
         // Preserva a chave e o controle reservado após rejeição confirmada.
         setErroPagamento(mensagem + ". Corrija os itens ou valores e tente novamente.");
       }else{
@@ -1787,6 +1855,12 @@ export default function PDV() {
       </div> : <div className="ev-hist-corpo">
         <div className="ev-hist-filtros"><div className="ev-hist-abas"><button type="button" className={historicoPeriodo==="turno"?"ativo":""} onClick={()=>setHistoricoPeriodo("turno")}>Turno atual</button><button type="button" className={historicoPeriodo==="hoje"?"ativo":""} onClick={()=>setHistoricoPeriodo("hoje")}>Hoje (todos os turnos)</button><button type="button" className={historicoPeriodo==="canceladas"?"ativo":""} onClick={()=>setHistoricoPeriodo("canceladas")}>Vendas canceladas</button><button type="button" className={historicoPeriodo==="trocas"?"ativo":""} onClick={()=>setHistoricoPeriodo("trocas")}>Trocas</button></div><input aria-label="Buscar número da venda" value={historicoBusca} onChange={e=>setHistoricoBusca(e.target.value)} placeholder="Pesquisar número do recibo"/><button type="button" onClick={()=>void carregarHistorico()} disabled={historicoCarregando}>↻ Atualizar</button></div>
         <div className="ev-hist-resumo"><div><small>Operações encontradas</small><strong>{historicoFiltrado.length}</strong></div><div><small>Total recebido</small><strong>{dinheiro(historicoTotal)}</strong></div><div><small>Período</small><strong>{historicoPeriodo==="turno"?"Turno atual":historicoPeriodo==="hoje"?"Hoje":historicoPeriodo==="trocas"?"Trocas hoje":"Canceladas hoje"}</strong></div></div>
+        {historicoPeriodo!=="canceladas"&&!fechamentoAberto&&!caixaEmConferencia&&<>
+          <div className="ev-hist-resumo" style={{gridTemplateColumns:"repeat(4,minmax(0,1fr))"}}>
+            {([['dinheiro','Dinheiro','#078443'],['pix','PIX','#089B91'],['debito','Débito','#0866D9'],['credito','Crédito','#7654C4']] as const).map(([chave,rotulo,cor])=><div key={chave} style={{borderTop:`3px solid ${cor}`,minWidth:0}}><small style={{color:cor}}>{rotulo}</small><strong>{historicoCarregando||historicoPagamentosErro?"—":dinheiro(historicoTotaisForma[chave]/100)}</strong></div>)}
+          </div>
+          {!historicoCarregando&&!historicoPagamentosErro&&(historicoTotaisForma.cartao!==0||historicoTotaisForma.outros!==0||historicoSemPagamento)&&<p className="ev-hist-aviso">Totais por forma de pagamento incompletos. {historicoTotaisForma.cartao!==0&&`Cartão sem modalidade: ${dinheiro(historicoTotaisForma.cartao/100)}. `}{historicoTotaisForma.outros!==0&&`Outras formas: ${dinheiro(historicoTotaisForma.outros/100)}. `}{historicoSemPagamento&&"Existem operações sem pagamentos disponíveis."}</p>}
+        </>}
         {historicoErro&&<p className="ev-hist-erro" role="alert">{historicoErro}</p>}
         {historicoPagamentosErro&&<p className="ev-hist-erro" role="alert">{historicoPagamentosErro}</p>}
         {historicoImpressaoErro&&<p className="ev-hist-erro" role="alert">Reimpressão: {historicoImpressaoErro}</p>}
@@ -1828,7 +1902,7 @@ export default function PDV() {
           <button type="button" aria-label="Fechar" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);setReducaoQtd(null);}} style={{background:"transparent",border:0,color:"#fff",fontSize:23,cursor:"pointer"}}>×</button>
         </header>
         <div style={{padding:20,display:"grid",gap:14,color:"#14243d"}}>
-          <p style={{margin:0,padding:"10px 12px",background:"#fff4dc",color:"#805000",border:"1px solid #f2d59a",borderRadius:9,fontWeight:600}}>{pinAcao==="reduzir_quantidade"?`Autorizar redução de ${reducaoQtd?.anterior} para ${reducaoQtd?.nova} unidades.`:pinAcao==="apagar"?"Autorizar exclusão do produto lançado.":pinAcao==="cancelar_lancamento"?"Autorizar cancelamento do lançamento atual.":"Autorizar alteração do pagamento da venda."}</p>
+          <p style={{margin:0,padding:"10px 12px",background:"#fff4dc",color:"#805000",border:"1px solid #f2d59a",borderRadius:9,fontWeight:600}}>{pinAcao==="vender_sem_estoque"?`Autorizar venda com estoque insuficiente. ${carrinho.filter(l=>Number(l.produto.estoque_atual)<l.quantidade).map(l=>`${l.produto.descricao}: estoque ${l.produto.estoque_atual}, venda ${l.quantidade}`).join("; ")}`:pinAcao==="reduzir_quantidade"?`Autorizar redução de ${reducaoQtd?.anterior} para ${reducaoQtd?.nova} unidades.`:pinAcao==="apagar"?"Autorizar exclusão do produto lançado.":pinAcao==="cancelar_lancamento"?"Autorizar cancelamento do lançamento atual.":"Autorizar alteração do pagamento da venda."}</p>
           <label style={{display:"grid",gap:6}}>Administrador
             <select value={pinAdminId} onChange={e=>setPinAdminId(e.target.value)} disabled={pinProcessando||!!remota} style={{padding:11,borderRadius:9,border:"1px solid #bdc9d9"}}>
               {pinAdmins.map(a=><option key={a.id} value={a.id}>{a.nome}</option>)}
@@ -2159,7 +2233,7 @@ export default function PDV() {
           <button type="button" aria-label="Fechar" disabled={pinProcessando||!!remota} onClick={()=>{setPinAcao(null);setPinValor("");setPagamentoPendente(null);setReducaoQtd(null);}} style={{background:"transparent",border:0,color:"#fff",fontSize:23,cursor:"pointer"}}>×</button>
         </header>
         <div style={{padding:20,display:"grid",gap:14,color:"#14243d"}}>
-          <p style={{margin:0,padding:"10px 12px",background:"#fff4dc",color:"#805000",border:"1px solid #f2d59a",borderRadius:9,fontWeight:600}}>{pinAcao==="reduzir_quantidade"?`Autorizar redução de ${reducaoQtd?.anterior} para ${reducaoQtd?.nova} unidades.`:pinAcao==="apagar"?"Autorizar exclusão do produto lançado.":pinAcao==="cancelar_lancamento"?"Autorizar cancelamento do lançamento atual.":"Autorizar alteração do pagamento da venda."}</p>
+          <p style={{margin:0,padding:"10px 12px",background:"#fff4dc",color:"#805000",border:"1px solid #f2d59a",borderRadius:9,fontWeight:600}}>{pinAcao==="vender_sem_estoque"?`Autorizar venda com estoque insuficiente. ${carrinho.filter(l=>Number(l.produto.estoque_atual)<l.quantidade).map(l=>`${l.produto.descricao}: estoque ${l.produto.estoque_atual}, venda ${l.quantidade}`).join("; ")}`:pinAcao==="reduzir_quantidade"?`Autorizar redução de ${reducaoQtd?.anterior} para ${reducaoQtd?.nova} unidades.`:pinAcao==="apagar"?"Autorizar exclusão do produto lançado.":pinAcao==="cancelar_lancamento"?"Autorizar cancelamento do lançamento atual.":"Autorizar alteração do pagamento da venda."}</p>
           <label style={{display:"grid",gap:6}}>Administrador
             <select value={pinAdminId} onChange={e=>setPinAdminId(e.target.value)} disabled={pinProcessando||!!remota} style={{padding:11,borderRadius:9,border:"1px solid #bdc9d9"}}>
               {pinAdmins.map(a=><option key={a.id} value={a.id}>{a.nome}</option>)}

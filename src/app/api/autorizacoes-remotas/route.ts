@@ -30,13 +30,18 @@ export async function POST(req:NextRequest){
   if(!b||typeof b!=='object')return falha('Dados inválidos.');
   if(b.acao==='solicitar'){
    // Operações locais e financeiras.
-   if(!['apagar_item','cancelar_lancamento','cancelar_venda','corrigir_pagamento'].includes(b.operacao)||!uuid(b.administradorId)||b.administradorId===f.funcionarioId||typeof b.referencia!=='string'||b.referencia.length>128||!b.referencia||!b.dados||typeof b.dados!=='object'||Array.isArray(b.dados)||JSON.stringify(b.dados).length>16000)return falha('Solicitação inválida.');
+   if(!['apagar_item','cancelar_lancamento','cancelar_venda','corrigir_pagamento','vender_sem_estoque'].includes(b.operacao)||!uuid(b.administradorId)||b.administradorId===f.funcionarioId||typeof b.referencia!=='string'||b.referencia.length>128||!b.referencia||!b.dados||typeof b.dados!=='object'||Array.isArray(b.dados)||JSON.stringify(b.dados).length>16000)return falha('Solicitação inválida.');
    if(['cancelar_venda','corrigir_pagamento'].includes(b.operacao)){
     if(!uuid(b.referencia)||typeof b.dados.motivo!=='string'||b.dados.motivo.trim().length<5||b.dados.motivo.length>1000)return falha('Dados financeiros inválidos.');
     if(b.operacao==='corrigir_pagamento'&&(!Array.isArray(b.dados.pagamentos)||b.dados.pagamentos.length<1||b.dados.pagamentos.length>4))return falha('Pagamentos inválidos.');
     const {data:v,error:ve}=await admin.from('vendas').select('id,situacao').eq('id',b.referencia).eq('empresa_id',f.empresaId).maybeSingle();
     if(ve||!v||v.situacao!=='concluida')return falha('Venda indisponível.',409);
     b.dados=b.operacao==='cancelar_venda'?{motivo:b.dados.motivo.trim()}:{motivo:b.dados.motivo.trim(),pagamentos:b.dados.pagamentos};
+   }
+   if(b.operacao==='vender_sem_estoque'){
+    if(!uuid(b.referencia)||!uuid(b.dados.turno)||!Array.isArray(b.dados.itens))return falha('Dados de estoque inválidos.');
+    const {data,error}=await admin.rpc('evolux_dados_autorizacao_estoque',{p_empresa:f.empresaId,p_turno:b.dados.turno,p_operador:f.funcionarioId,p_usuario:c.user.id,p_itens:b.dados.itens});
+    if(error)return falha(error.message,409);b.dados=data;
    }
    const {data:a,error:e}=await admin.from('evolux_funcionarios').select('id').eq('empresa_id',f.empresaId).eq('id',b.administradorId).eq('papel','administrador').eq('ativo',true).maybeSingle();
    if(e||!a)return falha('Administrador indisponível.',403);
