@@ -163,3 +163,52 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 :is(.ev-ne-danger,.ev-troca-pdv-cancelar) { background:#fee2e2 !important; color:#991b1b !important; }
 :is(.ev-confirm-btn,.ev-xml-confirm-supplier,.ev-troca-pdv-confirmar) { background:var(--ev-green) !important; color:white !important; }
 :is(.ev-dashboard,.ev-caixa-livre) :is(input,select,textarea) { font-variant-numeric:tabular-nums; }
+
+/* EVOLUX 1.5 — confirmação de pagamento, isolada das demais janelas */
+.ev-pag-overlay-ajustado { display:flex!important; position:fixed!important; inset:0!important; align-items:center!important; justify-content:center!important; padding:12px!important; box-sizing:border-box!important; overflow:hidden!important; }
+.ev-pag-overlay-ajustado .ev-pag-compacto { box-sizing:border-box!important; width:min(720px,100%)!important; min-width:0!important; max-width:100%!important; max-height:calc(100dvh - 24px)!important; margin:0!important; padding:0!important; gap:8px!important; overflow:auto!important; overscroll-behavior:contain; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > * { flex-shrink:0; min-width:0; box-sizing:border-box; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > header { position:sticky!important; top:0; display:flex!important; flex-direction:row!important; align-items:center!important; justify-content:space-between!important; gap:8px; padding:10px 16px!important; background:#10264c!important; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > header h2 { font-size:18px!important; line-height:1.2; white-space:normal; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > header button { flex:0 0 34px; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > :is(.ev-pag-resumo,.ev-pag-desconto,.ev-pag-campos,.ev-pag-totais,.ev-pag-instrucao,.ev-pag-erro,.ev-pag-nota) { margin-left:14px!important; margin-right:14px!important; }
+.ev-pag-overlay-ajustado .ev-pag-valor-receber { background:#10264c!important; color:white!important; border-color:#10264c!important; }
+.ev-pag-overlay-ajustado .ev-pag-valor-receber strong { color:white!important; font-size:26px!important; }
+.ev-pag-overlay-ajustado .ev-pag-campos { display:grid!important; grid-template-columns:repeat(2,minmax(0,1fr))!important; gap:8px!important; }
+.ev-pag-overlay-ajustado .ev-pag-campos > * { min-width:0; }
+.ev-pag-overlay-ajustado .ev-pag-campos .ev-pag-linha { flex-direction:column!important; align-items:stretch!important; gap:4px!important; padding:7px 10px!important; border-left:4px solid #2563eb!important; }
+.ev-pag-overlay-ajustado .ev-pag-campos > :nth-child(1) { border-left-color:#078443!important; }
+.ev-pag-overlay-ajustado .ev-pag-campos > :nth-child(2) { border-left-color:#0d9488!important; }
+.ev-pag-overlay-ajustado .ev-pag-campos > :nth-child(4) .ev-pag-linha { border-left-color:#7654c4!important; }
+.ev-pag-overlay-ajustado .ev-pag-campos .ev-pag-entrada { width:100%!important; max-width:100%!important; min-width:0; }
+.ev-pag-overlay-ajustado .ev-pag-campos input { font-size:21px!important; padding:5px 8px!important; min-height:34px; box-sizing:border-box; }
+.ev-pag-overlay-ajustado .ev-pag-totais { grid-template-columns:repeat(2,minmax(0,1fr))!important; }
+.ev-pag-overlay-ajustado .ev-pag-totais .ev-pag-troco { grid-column:1/-1; background:#eaf5ee!important; border-color:#a4d6b2!important; color:#126334!important; }
+.ev-pag-overlay-ajustado .ev-pag-totais .ev-pag-troco strong { font-size:28px!important; color:#126334!important; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > footer { display:grid!important; grid-template-columns:repeat(2,minmax(0,1fr)); margin:0 14px 12px!important; gap:8px!important; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > footer button { min-height:40px; white-space:normal; font-weight:700; cursor:pointer; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > footer button:first-child { background:#fee2e2!important; color:#991b1b!important; }
+.ev-pag-overlay-ajustado .ev-pag-compacto > footer button:last-child { background:#078443!important; color:white!important; }
+.ev-pag-overlay-ajustado .ev-pag-compacto button:disabled { cursor:not-allowed!important; opacity:.5; }
+@media(max-width:480px){ .ev-pag-overlay-ajustado .ev-pag-campos,.ev-pag-overlay-ajustado .ev-pag-totais { grid-template-columns:1fr!important; } }
+@media(max-height:720px){ .ev-pag-overlay-ajustado .ev-pag-compacto { gap:5px!important; } .ev-pag-overlay-ajustado .ev-pag-campos .ev-pag-linha { padding:4px 8px!important; } .ev-pag-overlay-ajustado .ev-pag-compacto > header { padding:6px 12px!important; } }
+
+/* Pagamento — dois blocos independentes, sem sobreposição */
+.ev-pag-overlay-ajustado .ev-pag-compacto.ev-pagamento-novo {width:min(980px,96vw)!important;max-width:96vw!important;}
+.ev-pag-overlay-ajustado .ev-pag-duas-colunas {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;padding:12px 18px;align-items:start;}
+.ev-pag-duas-colunas > div {min-width:0;display:grid;gap:8px;align-content:start;}
+.ev-pag-duas-colunas h3,.ev-pag-duas-colunas .ev-pag-instrucao {font-size:15px!important;margin:0 0 4px!important;color:#10264c; font-weight:700;}
+.ev-pag-overlay-ajustado .ev-pag-duas-colunas .ev-pag-campos {grid-template-columns:minmax(0,1fr)!important;gap:8px!important;}
+.ev-pag-overlay-ajustado .ev-pag-duas-colunas .ev-pag-campos .ev-pag-linha {display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,145px);align-items:center!important;gap:8px!important;padding:10px!important;min-height:48px;}
+.ev-pag-duas-colunas .ev-pag-campos > :nth-child(1) {background:#eaf7ee!important;}
+.ev-pag-duas-colunas .ev-pag-campos > :nth-child(2) {background:#e6f5f4!important;}
+.ev-pag-duas-colunas .ev-pag-campos > :nth-child(3) .ev-pag-linha {background:#eaf1fd!important;}
+.ev-pag-duas-colunas .ev-pag-campos > :nth-child(4) .ev-pag-linha {background:#f1ebfa!important;}
+.ev-pag-overlay-ajustado .ev-pag-duas-colunas .ev-pag-entrada {display:flex!important;width:100%!important;max-width:100%!important;min-width:0!important;align-items:center;gap:4px;background:white;border-radius:6px;padding:2px 6px;box-sizing:border-box;}
+.ev-pag-overlay-ajustado .ev-pag-duas-colunas .ev-pag-entrada input {width:0!important;flex:1 1 0!important;min-width:0!important;max-width:100%!important;text-align:right;font-size:18px!important;padding:5px!important;}
+.ev-pag-duas-colunas .ev-pag-entrada input:focus-visible {outline-offset:0;}
+.ev-pag-overlay-ajustado .ev-pag-duas-colunas .ev-pag-totais {display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:6px!important;}
+.ev-pag-duas-colunas .ev-pag-desconto-top {display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;}
+.ev-pag-duas-colunas .ev-pag-desconto .ev-pag-linha {display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,145px);gap:8px;align-items:center;}
+.ev-pag-overlay-ajustado .ev-pag-duas-colunas .ev-pag-valor-receber {padding:12px!important;}
+@media(max-width:650px){.ev-pag-overlay-ajustado .ev-pag-duas-colunas {grid-template-columns:minmax(0,1fr);gap:12px;padding:8px 12px;}}

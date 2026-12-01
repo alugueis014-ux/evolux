@@ -958,9 +958,9 @@ export default function PDV() {
   const [pagamentos,setPagamentos] = useState({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});
   const [cartaoModalidade,setCartaoModalidade] = useState<"debito"|"credito">("debito");
   const [cartaoBandeira,setCartaoBandeira] = useState("visa");
-  const [bandeiraDebito,setBandeiraDebito] = useState("visa");
-  const [bandeiraCredito,setBandeiraCredito] = useState("visa");
-  const [cartaoParcelas,setCartaoParcelas] = useState<1|2|3>(1);
+  const [bandeiraDebito,setBandeiraDebito] = useState("");
+  const [bandeiraCredito,setBandeiraCredito] = useState("");
+  const [cartaoParcelas,setCartaoParcelas] = useState<0|1|2|3>(0);
   // Janela de configuração de cartão, independente da janela principal de pagamento.
   const [configurandoCartao,setConfigurandoCartao] = useState<"debito"|"credito"|null>(null);
   const [cartoesConfigurados,setCartoesConfigurados] = useState({debito:false,credito:false});
@@ -1360,7 +1360,7 @@ export default function PDV() {
   const trocoCentavos = Math.min(centavos(pagamentos.dinheiro),Math.max(0,pagoCentavos-totalPagarCentavos));
   const pagamentosNaoDinheiro = centavos(pagamentos.pix)+centavos(pagamentos.debito)+centavos(pagamentos.credito);
   const valoresValidos = [pagamentos.dinheiro,pagamentos.pix,pagamentos.debito,pagamentos.credito,descontoPagamento].every(v=>!v.trim()||/^(?:\d+)(?:[.,]\d{1,2})?$/.test(v.trim())) && (descontoTipo!=="percentual" || Number(descontoPagamento.replace(",","."))<=100);
-  const pagamentoValido = carrinho.length>0 && valoresValidos && descontoCentavos<=totalCentavos && pagoCentavos>=totalPagarCentavos && pagamentosNaoDinheiro<=totalPagarCentavos && trocoCentavos===pagoCentavos-totalPagarCentavos && (centavos(pagamentos.debito)===0||cartoesConfigurados.debito) && (centavos(pagamentos.credito)===0||cartoesConfigurados.credito);
+  const pagamentoValido = carrinho.length>0 && valoresValidos && descontoCentavos<=totalCentavos && pagoCentavos>=totalPagarCentavos && pagamentosNaoDinheiro<=totalPagarCentavos && trocoCentavos===pagoCentavos-totalPagarCentavos && (centavos(pagamentos.debito)===0||(cartoesConfigurados.debito&&!!bandeiraDebito)) && (centavos(pagamentos.credito)===0||(cartoesConfigurados.credito&&!!bandeiraCredito&&cartaoParcelas>0));
   function alterarPagamento(campo:"dinheiro"|"pix"|"cartao"|"debito"|"credito",valor:string){
     if(operacaoEnviada)return;
     setErroPagamento("");
@@ -1370,6 +1370,7 @@ export default function PDV() {
     // Evita usar bandeira/parcelas antigas sem revisão do operador.
     if((campo==="debito"||campo==="credito") && valor!==pagamentos[campo]){
       setCartoesConfigurados(atual=>({...atual,[campo]:false}));
+      if(campo==="debito")setBandeiraDebito("");else{setBandeiraCredito("");setCartaoParcelas(0);}
     }
   }
   function selecionarModalidadeCartao(modalidade:"debito"|"credito"){
@@ -1380,10 +1381,11 @@ export default function PDV() {
   }
   function abrirConfiguracaoCartao(tipo:"debito"|"credito"){
     if(operacaoEnviada || centavos(pagamentos[tipo])<=0)return;
+    setCartoesConfigurados(atual=>({...atual,[tipo]:false}));
     setConfigurandoCartao(tipo);
   }
   function concluirConfiguracaoCartao(){
-    if(!configurandoCartao)return;
+    if(!configurandoCartao || (configurandoCartao==="debito"?!bandeiraDebito:!bandeiraCredito||cartaoParcelas===0))return;
     setCartoesConfigurados(atual=>({...atual,[configurandoCartao]:true}));
     setConfigurandoCartao(null);
   }
@@ -1515,7 +1517,7 @@ export default function PDV() {
   function novaVendaAposConfirmacao(){
     if(!vendaConfirmada || finalizandoRef.current)return;
     setCarrinho([]);setItemSelecionado(null);setBusca("");setClienteSelecionado(null);setClienteBusca("");
-    setConfigurandoCartao(null);setCartoesConfigurados({debito:false,credito:false});setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setDescontoPagamento("");setDescontoTipo("valor");setCartaoModalidade("debito");setCartaoBandeira("visa");setBandeiraDebito("visa");setBandeiraCredito("visa");setCartaoParcelas(1);
+    setConfigurandoCartao(null);setCartoesConfigurados({debito:false,credito:false});setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setDescontoPagamento("");setDescontoTipo("valor");setCartaoModalidade("debito");setCartaoBandeira("visa");setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);
     setVendaConfirmada(null);setErroPagamento("");setOperacaoEnviada(false);chaveVendaRef.current=null;setNumeroControle("");
     setModalOperacao(null);setTelaVenda(false);
   }
@@ -2182,8 +2184,8 @@ export default function PDV() {
       <p className="ev-pag-nota">MODO DE TESTE — nenhuma movimentação de estoque ou caixa será registrada. A confirmação permanece desabilitada até a integração financeira.</p>
       <footer><button type="button" onClick={()=>setTrocaPDVFinalizar(false)}>Voltar à troca (Esc)</button><button type="button" disabled title="Aguardando integração segura com estoque e fechamento de caixa">Confirmar troca (F12)</button></footer>
     </section></div>}
-    {modalOperacao&&<div className="ev-venda-overlay"><section className={`ev-operacao-dialog ev-pagamento-novo${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-compacto":""}`} role="dialog" aria-modal="true" aria-label={modalOperacao==="pagamento"?"Confirmando pagamento":"Troca ou devolução"}>
-      <header><h2>{modalOperacao==="pagamento"?"CONFIRMANDO PAGAMENTO":"Troca ou devolução"}</h2><button type="button" onClick={()=>{if(vendaConfirmada)novaVendaAposConfirmacao();else fecharPagamento();}} disabled={finalizandoVenda} aria-label="Fechar">×</button></header>
+    {modalOperacao&&<div className={`ev-venda-overlay${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-overlay-ajustado":""}`}><section className={`ev-operacao-dialog ev-pagamento-novo${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-compacto":""}`} role="dialog" aria-modal="true" aria-label={modalOperacao==="pagamento"?"Confirmando pagamento":"Troca ou devolução"}>
+      <header><h2>{modalOperacao==="pagamento"?"CONFIRMAÇÃO DE PAGAMENTO":"Troca ou devolução"}</h2><button type="button" onClick={()=>{if(vendaConfirmada)novaVendaAposConfirmacao();else fecharPagamento();}} disabled={finalizandoVenda} aria-label="Fechar">×</button></header>
       {modalOperacao==="pagamento" ? vendaConfirmada ? <>
         <div className="ev-pag-resumo"><span>VENDA CONFIRMADA</span><strong>#{vendaConfirmada.numero}</strong></div>
         <div className="ev-pag-totais"><div><span>TOTAL</span><strong>{dinheiro(vendaConfirmada.total)}</strong></div><div><span>TROCO</span><strong>{dinheiro(vendaConfirmada.troco)}</strong></div></div>
@@ -2191,29 +2193,30 @@ export default function PDV() {
         {erroPagamento&&<p className="ev-pag-erro" role="alert">{erroPagamento}</p>}
         <footer><button type="button" onClick={novaVendaAposConfirmacao}>Não, voltar ao Caixa Livre (Esc)</button><button type="button" onClick={imprimirCupom}>Sim, imprimir cupom (F12)</button></footer>
       </> : <>
-        <div className="ev-pag-resumo"><span>TOTAL DA VENDA</span><strong>{dinheiro(total)}</strong></div>
-        <div className="ev-pag-desconto" style={{display:"grid",gap:10}}>
-          <div className="ev-pag-desconto-top"><strong>1. DESCONTO DA VENDA <small>(F6)</small></strong>
-          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            <button type="button" disabled={operacaoEnviada} aria-pressed={descontoTipo==="valor"} onClick={()=>{setDescontoTipo("valor");setDescontoPagamento("");setErroPagamento("");}} style={{padding:"8px 14px",borderRadius:8,border:"1px solid #9eb7db",background:descontoTipo==="valor"?"#dbeafe":"white",color:"#102957",fontWeight:700}}>Valor (R$)</button>
-            <button type="button" disabled={operacaoEnviada} aria-pressed={descontoTipo==="percentual"} onClick={()=>{setDescontoTipo("percentual");setDescontoPagamento("");setErroPagamento("");}} style={{padding:"8px 14px",borderRadius:8,border:"1px solid #9eb7db",background:descontoTipo==="percentual"?"#dbeafe":"white",color:"#102957",fontWeight:700}}>Percentual (%)</button>
-          </div></div>
-          <label className="ev-pag-linha"><span>{descontoTipo==="valor"?"DESCONTO EM REAIS":"DESCONTO EM PORCENTAGEM"}</span><div className="ev-pag-entrada"><span>{descontoTipo==="valor"?"R$":"%"}</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current.desconto=el;}} disabled={operacaoEnviada} inputMode="decimal" aria-label="Desconto" placeholder="0,00" value={descontoPagamento} onChange={e=>{if(!operacaoEnviada&&/^[\d.,]*$/.test(e.target.value)){setErroPagamento("");setDescontoPagamento(e.target.value);}}}/></div></label>
-          <small>Desconto comercial: {dinheiroCentavos(descontoCentavos)}. O valor cobrado será atualizado antes dos pagamentos.</small>
-          {(descontoCentavos>totalCentavos||(descontoTipo==="percentual"&&Number(descontoPagamento.replace(",","."))>100))&&<p role="alert" className="ev-pag-erro">O desconto não pode ultrapassar o total da venda.</p>}
-        </div>
-        <div className="ev-pag-resumo" style={{background:"#eaf5ee",border:"1px solid #a4d6b2",color:"#12452c"}}><span>TOTAL COM DESCONTO — VALOR A RECEBER</span><strong>{dinheiroCentavos(totalPagarCentavos)}</strong></div>
-        <p className="ev-pag-instrucao">2. INFORME OS PAGAMENTOS SOBRE O TOTAL ATUALIZADO — PODE UTILIZAR MAIS DE UMA FORMA</p>
+        <div className="ev-pag-duas-colunas"><div className="ev-pag-meios">        <p className="ev-pag-instrucao">Formas de pagamento</p>
         <div className="ev-pag-campos">
-          {([{"campo":"dinheiro","rotulo":"DINHEIRO","tecla":"F1"},{"campo":"pix","rotulo":"PIX","tecla":"F2"}] as const).map(f=><label key={f.campo} className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current[f.campo]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" value={pagamentos[f.campo]} onChange={e=>alterarPagamento(f.campo,e.target.value)}/></div></label>)}
-          {([{"modalidade":"debito","rotulo":"CARTÃO DE DÉBITO","tecla":"F3"},{"modalidade":"credito","rotulo":"CARTÃO DE CRÉDITO","tecla":"F4"}] as const).map(f=><div key={f.modalidade} style={{display:"grid",gap:5}}>
+          {([{"campo":"dinheiro","rotulo":"Dinheiro","tecla":"F1"},{"campo":"pix","rotulo":"PIX","tecla":"F2"}] as const).map(f=><label key={f.campo} className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current[f.campo]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" value={pagamentos[f.campo]} onChange={e=>alterarPagamento(f.campo,e.target.value)}/></div></label>)}
+          {([{"modalidade":"debito","rotulo":"Débito","tecla":"F3"},{"modalidade":"credito","rotulo":"Crédito","tecla":"F4"}] as const).map(f=><div key={f.modalidade} style={{display:"grid",gap:5}}>
             <label className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current["cartao_"+f.modalidade]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" disabled={operacaoEnviada} value={pagamentos[f.modalidade]} onFocus={()=>selecionarModalidadeCartao(f.modalidade)} onChange={e=>alterarPagamento(f.modalidade,e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();if(centavos(e.currentTarget.value)>0&&!operacaoEnviada)abrirConfiguracaoCartao(f.modalidade);}}} onBlur={()=>{if(centavos(pagamentos[f.modalidade])>0&&!cartoesConfigurados[f.modalidade]&&!configurandoCartao&&!operacaoEnviada)abrirConfiguracaoCartao(f.modalidade);}}/></div></label>
-            {centavos(pagamentos[f.modalidade])>0&&<div className="ev-cartao-resumo">
+            {centavos(pagamentos[f.modalidade])>0&&cartoesConfigurados[f.modalidade]&&<div className="ev-cartao-resumo">
               <span>{f.modalidade==="debito"?`Débito · ${{visa:"Visa",mastercard:"Mastercard",elo:"Elo"}[bandeiraDebito]||bandeiraDebito}`:`Crédito · ${{visa:"Visa",mastercard:"Mastercard",elo:"Elo",amex:"Amex",diners:"Diners"}[bandeiraCredito]||bandeiraCredito} · ${cartaoParcelas}x`}</span>
             </div>}
           </div>)}
         </div>
-        <div className="ev-pag-totais"><div><span>TOTAL A PAGAR</span><strong>{dinheiroCentavos(totalPagarCentavos)}</strong></div><div><span>TOTAL RECEBIDO</span><strong>{dinheiroCentavos(pagoCentavos)}</strong></div>{restanteCentavos>0&&<div className="ev-pag-restante"><span>RESTANTE</span><strong>{dinheiroCentavos(restanteCentavos)}</strong></div>}<div className="ev-pag-troco"><span>TROCO</span><strong>{dinheiroCentavos(trocoCentavos)}</strong></div></div>
+</div><div className="ev-pag-financeiro"><h3>Resumo da venda</h3>        <div className="ev-pag-resumo"><span>Total da venda</span><strong>{dinheiro(total)}</strong></div>
+        <div className="ev-pag-desconto" style={{display:"grid",gap:10}}>
+          <div className="ev-pag-desconto-top"><strong>Desconto <small>(F6)</small></strong>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            <button type="button" disabled={operacaoEnviada} aria-pressed={descontoTipo==="valor"} onClick={()=>{setDescontoTipo("valor");setDescontoPagamento("");setErroPagamento("");}} style={{padding:"8px 14px",borderRadius:8,border:"1px solid #9eb7db",background:descontoTipo==="valor"?"#dbeafe":"white",color:"#102957",fontWeight:700}}>Valor (R$)</button>
+            <button type="button" disabled={operacaoEnviada} aria-pressed={descontoTipo==="percentual"} onClick={()=>{setDescontoTipo("percentual");setDescontoPagamento("");setErroPagamento("");}} style={{padding:"8px 14px",borderRadius:8,border:"1px solid #9eb7db",background:descontoTipo==="percentual"?"#dbeafe":"white",color:"#102957",fontWeight:700}}>Percentual (%)</button>
+          </div></div>
+          <label className="ev-pag-linha"><span>{descontoTipo==="valor"?"Em reais":"Em percentual"}</span><div className="ev-pag-entrada"><span>{descontoTipo==="valor"?"R$":"%"}</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current.desconto=el;}} disabled={operacaoEnviada} inputMode="decimal" aria-label="Desconto" placeholder="0,00" value={descontoPagamento} onChange={e=>{if(!operacaoEnviada&&/^[\d.,]*$/.test(e.target.value)){setErroPagamento("");setDescontoPagamento(e.target.value);}}}/></div></label>
+          {descontoCentavos>0&&descontoTipo==="percentual"&&<small>Desconto: {dinheiroCentavos(descontoCentavos)}</small>}
+          {(descontoCentavos>totalCentavos||(descontoTipo==="percentual"&&Number(descontoPagamento.replace(",","."))>100))&&<p role="alert" className="ev-pag-erro">O desconto não pode ultrapassar o total da venda.</p>}
+        </div>
+        <div className="ev-pag-resumo ev-pag-valor-receber"><span>Valor a receber</span><strong>{dinheiroCentavos(totalPagarCentavos)}</strong></div>
+        <div className="ev-pag-totais"><div><span>Total recebido</span><strong>{dinheiroCentavos(pagoCentavos)}</strong></div>{restanteCentavos>0&&<div className="ev-pag-restante"><span>Restante</span><strong>{dinheiroCentavos(restanteCentavos)}</strong></div>}{trocoCentavos>0&&<div className="ev-pag-troco"><span>TROCO</span><strong>{dinheiroCentavos(trocoCentavos)}</strong></div>}</div>
+</div></div>
         {!valoresValidos&&<p className="ev-pag-erro" role="alert">Use valores com até duas casas decimais.</p>}
         {pagamentosNaoDinheiro>totalPagarCentavos&&<p className="ev-pag-erro" role="alert">PIX e cartão não podem ultrapassar o total a pagar.</p>}
         {erroPagamento&&<p className="ev-pag-erro" role="alert">{erroPagamento}</p>}
@@ -2227,11 +2230,11 @@ export default function PDV() {
         <div className="ev-cartao-conteudo">
           <p>Valor no cartão: <strong>{dinheiroCentavos(centavos(pagamentos[configurandoCartao]))}</strong></p>
           <label>Bandeira
-            {configurandoCartao==="debito"?<select autoFocus value={bandeiraDebito} onChange={e=>setBandeiraDebito(e.target.value)}><option value="visa">Visa</option><option value="mastercard">Mastercard</option><option value="elo">Elo</option></select>
-            :<select autoFocus value={bandeiraCredito} onChange={e=>setBandeiraCredito(e.target.value)}><option value="visa">Visa</option><option value="mastercard">Mastercard</option><option value="elo">Elo</option><option value="amex">American Express</option><option value="diners">Diners</option></select>}
+            {configurandoCartao==="debito"?<select autoFocus value={bandeiraDebito} onChange={e=>setBandeiraDebito(e.target.value)}><option value="" disabled>Selecione a bandeira</option><option value="visa">Visa</option><option value="mastercard">Mastercard</option><option value="elo">Elo</option></select>
+            :<select autoFocus value={bandeiraCredito} onChange={e=>setBandeiraCredito(e.target.value)}><option value="" disabled>Selecione a bandeira</option><option value="visa">Visa</option><option value="mastercard">Mastercard</option><option value="elo">Elo</option><option value="amex">American Express</option><option value="diners">Diners</option></select>}
           </label>
-          {configurandoCartao==="credito"&&<label>Parcelas<select value={cartaoParcelas} onChange={e=>setCartaoParcelas(Number(e.target.value) as 1|2|3)}><option value={1}>1x</option><option value={2}>2x</option><option value={3}>3x</option></select></label>}
-          <footer><button type="button" onClick={()=>setConfigurandoCartao(null)}>Cancelar (Esc)</button><button type="button" onClick={concluirConfiguracaoCartao}>Confirmar configuração</button></footer>
+          {configurandoCartao==="credito"&&<label>Parcelas<select value={cartaoParcelas} onChange={e=>setCartaoParcelas(Number(e.target.value) as 0|1|2|3)}><option value={0} disabled>Selecione as parcelas</option><option value={1}>1x</option><option value={2}>2x</option><option value={3}>3x</option></select></label>}
+          <footer><button type="button" onClick={()=>setConfigurandoCartao(null)}>Cancelar (Esc)</button><button type="button" disabled={configurandoCartao==="debito"?!bandeiraDebito:!bandeiraCredito||cartaoParcelas===0} onClick={concluirConfiguracaoCartao}>Confirmar configuração</button></footer>
         </div>
       </section>
     </div>}

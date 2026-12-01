@@ -2,6 +2,7 @@
 import NumericInput from "../NumericInput";
 
 import VendasLancamento from "./VendasLancamento";
+import VendasDia from "./VendasDia";
 import RelatorioVendas from "./RelatorioVendas";
 import RecuperacoesPainel from "./RecuperacoesPainel";
 import Boletos from "./Boletos";
@@ -9,7 +10,7 @@ import HistoricoAcessos from "./HistoricoAcessos";
 import FinanceiroModal from "./FinanceiroModal";
 import FormasPagamentoModal from "./FormasPagamentoModal";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import FornecedoresModal from "./FornecedoresModal";
@@ -56,13 +57,13 @@ function Icon({ name, size = 26 }: { name: IconName; size?: number }) {
 
 const menu: { label: string; icon: IconName; detail: string }[] = [
   { label: "Produtos", icon: "box", detail: "Cadastro de produtos" },
-  { label: "Clientes", icon: "users", detail: "Cadastro de clientes" },
   { label: "Vender (PDV)", icon: "cart", detail: "Frente de caixa" },
   { label: "Caixa", icon: "cash", detail: "Abertura e fechamento" },
-  { label: "Livro de Caixa", icon: "book", detail: "Fechamentos e movimentações de caixa" },
   { label: "Financeiro", icon: "wallet", detail: "Gestão financeira" },
+  { label: "Livro de Caixa", icon: "book", detail: "Fechamentos e movimentações de caixa" },
   { label: "Notas Fiscais", icon: "file", detail: "Documentos fiscais" },
   { label: "Backup", icon: "cloud", detail: "Cópias de segurança" },
+  { label: "Clientes", icon: "users", detail: "Cadastro de clientes" },
 ];
 
 type SolicitacaoRemota = {id:string;operador_id:string;operacao:string;referencia:string;expira_em:string;dados:{motivo?:string;pagamentos?:{forma:string;valor:number;modalidade?:string;bandeira?:string;parcelas?:number}[];itens?:{id:string;descricao:string;quantidade:number;preco:number}[]}};
@@ -110,7 +111,7 @@ export default function Dashboard() {
   const [boletosAberto,setBoletosAberto]=useState("");
   const [backupAberto,setBackupAberto]=useState(false);
   const [backupUltimo,setBackupUltimo]=useState("");
-  const tokenGestao=async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;};
+  const tokenGestao=useCallback(async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;},[]);
   const [backupOcupado,setBackupOcupado]=useState(false);
   const [backupMensagem,setBackupMensagem]=useState("");
   const [backupErro,setBackupErro]=useState(false);
@@ -281,19 +282,21 @@ export default function Dashboard() {
   }, [menuSuperior]);
 
   useEffect(()=>{if(!financeiroAberto)return;const fechar=(e:KeyboardEvent)=>{if(e.key==="Escape")setFinanceiroAberto(false)};window.addEventListener("keydown",fechar);return()=>window.removeEventListener("keydown",fechar);},[financeiroAberto]);
-  // Atalhos do painel: F2 Venda, F3 Caixa, F4 Financeiro,
-  // F5 Compras, F6 Notas Fiscais, F7 Backup.
+  // Atalhos do painel: F1 Produtos, F2 Venda, F3 Caixa, F4 Financeiro,
+  // F5 Livro de Caixa, F6 Notas Fiscais, F7 Backup, F8 Clientes.
   // Não interceptar teclas quando houver janelas abertas ou campos em edição.
   useEffect(() => {
     function atalhosPainel(event: KeyboardEvent) {
-      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (loading || !empresaId || erro || saindo || trocandoUsuario || document.querySelector('[role="dialog"], [aria-modal="true"], .ev-product-overlay')) return;
       if (vendasLancamento || empresaAberta || menuSuperior || produtosAberto || clientesAberto || fornecedoresAberto || despesasAberto || usuariosAberto || importacaoXmlAberta ||
           notasEntradaAbertas || menuNotasAberto || cadastroAberto || historicoAberto || caixaAberto || livroAberto || financeiroAberto || boletosAberto || backupAberto || relatorioAberto || pagamentosAberto) return;
       const alvo = event.target as HTMLElement | null;
       if (alvo?.closest("input, textarea, select, [contenteditable='true']")) return;
 
       if(event.key==="F1"){event.preventDefault();abrirJanela("produtos");return;}
-      if(event.key==="F2"){event.preventDefault();abrirJanela("clientes");return;}
+      if(event.key==="F2"){event.preventDefault();router.push("/pdv");return;}
+      if(event.key==="F8"){event.preventDefault();abrirJanela("clientes");return;}
       if (event.key === "F3") {
         event.preventDefault(); abrirJanela("caixa");
       } else if (event.key === "F4") {
@@ -310,7 +313,7 @@ export default function Dashboard() {
     window.addEventListener("keydown", atalhosPainel);
     return () => window.removeEventListener("keydown", atalhosPainel);
   }, [vendasLancamento, empresaAberta, menuSuperior, produtosAberto, clientesAberto, fornecedoresAberto, despesasAberto, importacaoXmlAberta,
-      notasEntradaAbertas, menuNotasAberto, cadastroAberto, historicoAberto, caixaAberto, livroAberto, financeiroAberto, boletosAberto, backupAberto, relatorioAberto, pagamentosAberto, usuariosAberto]);
+      notasEntradaAbertas, menuNotasAberto, cadastroAberto, historicoAberto, caixaAberto, livroAberto, financeiroAberto, boletosAberto, backupAberto, relatorioAberto, pagamentosAberto, usuariosAberto, loading, empresaId, erro, saindo, trocandoUsuario, router]);
 
   useEffect(()=>{
     if(!caixaAberto)return;
@@ -318,18 +321,6 @@ export default function Dashboard() {
     window.addEventListener("keydown",onEsc);
     return ()=>window.removeEventListener("keydown",onEsc);
   },[caixaAberto]);
-
-  // F3: Gestão de Caixa em janela sobre o painel, sem trocar de rota.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if(event.key!=="F3"||event.repeat||event.altKey||event.ctrlKey||event.metaKey)return;
-      if(produtosAberto||clientesAberto||fornecedoresAberto||importacaoXmlAberta||notasEntradaAbertas||menuNotasAberto||cadastroAberto||historicoAberto||caixaAberto)return;
-      if((event.target as HTMLElement|null)?.closest("input, textarea, select, [contenteditable='true']"))return;
-      event.preventDefault();setCaixaAberto(true);setAviso("");
-    };
-    window.addEventListener("keydown",onKey);
-    return ()=>window.removeEventListener("keydown",onKey);
-  },[produtosAberto,clientesAberto,fornecedoresAberto,importacaoXmlAberta,notasEntradaAbertas,menuNotasAberto,cadastroAberto,historicoAberto,caixaAberto]);
 
   useEffect(() => {
     let ativo = true;
@@ -602,7 +593,7 @@ export default function Dashboard() {
     </nav>
     <div className="ev-toolbar" role="navigation" aria-label="Acesso rápido">
       <div className="ev-toolbar-scroll">
-        {menu.map(item => <button type="button" key={item.label} title={item.detail} onClick={() => { if (item.label === "Produtos") { abrirJanela("produtos"); } else if (item.label === "Clientes") { abrirJanela("clientes"); } else if (item.label === "Vender (PDV)") { router.push("/pdv"); } else if (item.label === "Caixa") { abrirJanela("caixa"); } else if (item.label === "Livro de Caixa") { abrirJanela("livro"); } else if (item.label === "Financeiro") { abrirJanela("financeiro"); } else if (item.label === "Notas Fiscais") { abrirJanela("notas"); } else if(item.label==="Backup"){setBackupAberto(true);}else setAviso(`${item.label}: módulo ainda em desenvolvimento.`); }}><Icon name={item.icon} size={30}/><span>{item.label}</span>{({"Produtos":"F1","Clientes":"F2","Caixa":"F3","Financeiro":"F4","Livro de Caixa":"F5","Notas Fiscais":"F6","Backup":"F7"} as Record<string,string>)[item.label] && <small className="ev-toolbar-hotkey">{({"Produtos":"F1","Clientes":"F2","Caixa":"F3","Financeiro":"F4","Livro de Caixa":"F5","Notas Fiscais":"F6","Backup":"F7"} as Record<string,string>)[item.label]}</small>}</button>)}
+        {menu.map(item => <button type="button" key={item.label} title={item.detail} onClick={() => { if (item.label === "Produtos") { abrirJanela("produtos"); } else if (item.label === "Clientes") { abrirJanela("clientes"); } else if (item.label === "Vender (PDV)") { router.push("/pdv"); } else if (item.label === "Caixa") { abrirJanela("caixa"); } else if (item.label === "Livro de Caixa") { abrirJanela("livro"); } else if (item.label === "Financeiro") { abrirJanela("financeiro"); } else if (item.label === "Notas Fiscais") { abrirJanela("notas"); } else if(item.label==="Backup"){setBackupAberto(true);}else setAviso(`${item.label}: módulo ainda em desenvolvimento.`); }}><Icon name={item.icon} size={30}/><span>{item.label}</span>{({"Produtos":"F1","Vender (PDV)":"F2","Clientes":"F8","Caixa":"F3","Financeiro":"F4","Livro de Caixa":"F5","Notas Fiscais":"F6","Backup":"F7"} as Record<string,string>)[item.label] && <small className="ev-toolbar-hotkey">{({"Produtos":"F1","Vender (PDV)":"F2","Clientes":"F8","Caixa":"F3","Financeiro":"F4","Livro de Caixa":"F5","Notas Fiscais":"F6","Backup":"F7"} as Record<string,string>)[item.label]}</small>}</button>)}
         <button type="button" onClick={sair} disabled={saindo}><Icon name="logout" size={30}/><span>Sair</span></button>
       </div>
     </div>
@@ -614,7 +605,7 @@ export default function Dashboard() {
         {erroKpis&&<div className="ev-error" role="alert">{erroKpis}</div>}
         <div className="ev-kpis ev-kpis-real">
           {([
-            ["cart","blue","Vendas (hoje)",kpis?.vendas,"Consultar vendas",()=>void abrirRelatorio("vendas")],
+            ["cart","blue","Vendas (hoje)",kpis?.vendas,"Consultar vendas",()=>setRelatorioAberto("dia")],
             ["wallet","green","Faturamento (mês)",kpis?moeda(kpis.faturamento):null,"Abrir relatório de vendas",()=>void abrirRelatorio("vendas")],
             ["box","blue","Produtos cadastrados",kpis?.produtos.toLocaleString("pt-BR"),"Produtos ativos",()=>abrirJanela("produtos")],
             ["layers","amber","Unidades em estoque",kpis?.estoque.toLocaleString("pt-BR",{maximumFractionDigits:3}),"Consultar estoque",()=>abrirJanela("produtos")],
@@ -625,9 +616,10 @@ export default function Dashboard() {
         <div className="ev-bottom-grid"><article className="ev-card"><h2><Icon name="layers" size={22}/> Vendas recentes</h2><div className="ev-table"><div className="ev-table-head"><span>Data</span><span>Descrição</span><span>Valor</span></div>{kpis?.recentes.length?kpis.recentes.map(v=><div className="ev-recent-row" key={v.id}><span>{new Date(v.criada_em).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"})}</span><span>Venda nº {v.numero}</span><span>{moeda(v.total)}</span></div>):<div className="ev-empty">{kpis?"Nenhuma venda concluída.":"Aguardando consulta."}</div>}</div></article><article className="ev-card"><h2><Icon name="bell" size={22}/> Avisos e pendências</h2><div className="ev-alert-body ev-alert-real">{pendente&&<Link href="/completar-cadastro">Completar cadastro da empresa →</Link>}<button type="button" onClick={()=>setBoletosAberto("alertas")}>{kpis?.alertas==null?"Consultar alertas de vencimento":`${kpis.alertas} boleto(s) vencidos ou a vencer em até 3 dias`} →</button><button type="button" onClick={()=>abrirJanela("caixa")}>Consultar conferências de caixa →</button>{empresaId&&<RecuperacoesPainel empresaId={empresaId}/>}</div></article></div>
       </>}
     </section>
+    {relatorioAberto==="dia"&&<VendasDia fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
     {relatorioAberto==="vendas"&&<RelatorioVendas fechar={()=>setRelatorioAberto("")} token={async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;}}/>}
     {relatorioAberto==="acessos"&&<HistoricoAcessos fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
-    {relatorioAberto&&relatorioAberto!=="vendas"&&relatorioAberto!=="acessos"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
+    {relatorioAberto&&relatorioAberto!=="dia"&&relatorioAberto!=="vendas"&&relatorioAberto!=="acessos"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
         {pagamentosAberto && <FormasPagamentoModal onClose={() => setPagamentosAberto(false)} />}
     {vendasLancamento&&<VendasLancamento modo={vendasLancamento} fechar={()=>setVendasLancamento("")} token={tokenGestao} empresaId={empresaId||""}/>}
     {boletosAberto&&<Boletos fechar={()=>setBoletosAberto("")} token={tokenGestao} alertas={boletosAberto==="alertas"}/>}
