@@ -119,7 +119,7 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
     const u=await admin.from('evolux_caixa_revisoes').update({relatorio_visualizado_em:new Date().toISOString()}).eq('empresa_id',f.empresaId).eq('caixa_turno_id',id).eq('status','aprovado').is('relatorio_visualizado_em',null);
     if(u.error)return fail(u.error.message,500);return NextResponse.json({ok:true},{headers});
    }
-   return NextResponse.json({relatorios:(turnos||[]).filter(t=>mapa.has(t.id)).map(t=>({...t,visualizado:!!mapa.get(t.id)}))},{headers});
+   return NextResponse.json({relatorios:(turnos||[]).filter(t=>mapa.has(t.id)&&!mapa.get(t.id)).map(t=>({...t,visualizado:false}))},{headers});
   }
   if(action==='comprovante_historico'){
    const turnoId=String(body.turno_id||'');
@@ -139,11 +139,12 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    if(ef)return fail(ef.message,500);
    if(!fechamento)return fail('Registro de fechamento não encontrado',404);
    const {data:contagem,error:ec}=await admin.from('evolux_caixa_revisoes')
-    .select('dinheiro,pix,cartao,parecer,supervisor_funcionario_id')
+    .select('dinheiro,pix,cartao,parecer,supervisor_funcionario_id,relatorio_visualizado_em')
     .eq('empresa_id',f.empresaId).eq('caixa_turno_id',turno.id)
     .eq('status','aprovado').order('tentativa',{ascending:false}).limit(1).maybeSingle();
    if(ec)return fail(ec.message,500);
    if(!contagem)return fail('Contagem aprovada não encontrada',404);
+   if(f.papel!=='administrador'&&(body.resumo_operador!==true||contagem.relatorio_visualizado_em))return fail('Comprovante indisponível. Solicite a reimpressão ao administrador.',403);
    const {data:resumo,error:er}=await usuario.rpc('evolux_resumo_caixa',{p_caixa_turno_id:turno.id});
    if(er)return fail(er.message,500);
    if(!resumo)return fail('Resumo financeiro indisponível',500);
@@ -161,6 +162,20 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    }
    const emp=await admin.from('empresas').select('razao_social,nome_fantasia,documento').eq('id',f.empresaId).single();
    if(emp.error)return fail(emp.error.message,500);
+   // Resumo exclusivo do comprovante do operador; não altera a conferência administrativa.
+   if(body.resumo_operador===true){
+   const vendas:Record<string,unknown>[]=[];
+   for(let offset=0;;offset+=500){const v=await admin.from('vendas').select('id,numero,total,troco,criada_em').eq('empresa_id',f.empresaId).eq('caixa_turno_id',turno.id).eq('situacao','concluida').order('id').range(offset,offset+499);if(v.error)throw new Error(v.error.message);vendas.push(...(v.data||[]));if((v.data||[]).length<500)break;}
+   const totais={dinheiro:0,pix:0,credito:0,debito:0,cartao_sem_modalidade:0,outros:0};
+   const pagamentos=new Map<string,Record<string,unknown>[]>();
+   for(let i=0;i<vendas.length;i+=100){const ids=vendas.slice(i,i+100).map(v=>String(v.id));for(let offset=0;;offset+=500){const p=await admin.from('venda_pagamentos').select('id,venda_id,forma,valor,modalidade,bandeira,parcelas').in('venda_id',ids).order('id').range(offset,offset+499);if(p.error)throw new Error(p.error.message);for(const x of p.data||[]){const k=x.forma==='dinheiro'?'dinheiro':x.forma==='pix'?'pix':x.forma==='cartao'?(x.modalidade==='credito'?'credito':x.modalidade==='debito'?'debito':'cartao_sem_modalidade'):'outros';totais[k]+=Math.round(Number(x.valor)*100);const lista=pagamentos.get(x.venda_id)||[];lista.push(x);pagamentos.set(x.venda_id,lista);}if((p.data||[]).length<500)break;}}
+   totais.dinheiro=0;
+   for(const v of vendas){const id=String(v.id);const liquidos=pagamentosLiquidos(pagamentos.get(id)||[],v);pagamentos.set(id,liquidos);totais.dinheiro+=liquidos.filter(p=>p.forma==='dinheiro').reduce((a,p)=>a+Math.round(Number(p.valor)*100),0);}
+   const total=vendas.reduce((a,v)=>a+Math.round(Number(v.total)*100),0);
+   if(Object.values(totais).reduce((a,v)=>a+v,0)!==total)return fail('Pagamentos não conferem com as vendas do turno.',409);
+   return NextResponse.json({turno,contagem,resumo,empresa:emp.data,totais_vendas:Object.fromEntries(Object.entries(totais).map(([k,v])=>[k,v/100])),total_vendas:total/100,
+    operador_nome:nomes.get(turno.funcionario_id)||'Operador não identificado',aprovador_nome:nomes.get(contagem.supervisor_funcionario_id)||'Administrador'},{headers});
+   }
    return NextResponse.json({turno,contagem,resumo,empresa:emp.data,
     operador_nome:turno.funcionario_id?nomes.get(turno.funcionario_id)||'Operador não identificado':'Não identificado (turno antigo)',
     aprovador_nome:contagem.supervisor_funcionario_id?nomes.get(contagem.supervisor_funcionario_id)||'Administrador':'Administrador'

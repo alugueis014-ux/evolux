@@ -1,4 +1,5 @@
 "use client";
+import {imprimirFechamento} from "@/lib/imprimir-fechamento";
 import NumericInput from "../../NumericInput";
 
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -14,6 +15,7 @@ const dt=(s:unknown)=>s?new Date(String(s)).toLocaleString("pt-BR"):"—";
 const cents=(s:string)=>{const v=s.trim().replace(/\./g,"").replace(",",".");return /^\d+(\.\d{1,2})?$/.test(v)?Math.round(Number(v)*100):null};
 const classificacao=(valor:unknown)=>{const n=Number(valor||0);return Math.abs(n)<0.005?"Sem diferença":n>0?`Sobra de ${real(n)}`:`Faltando ${real(Math.abs(n))}`};
 function imprimirTermico(dados:Obj){
+ if(dados.totais_vendas){imprimirFechamento(dados);return;}
  const esc=(s:unknown)=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]||c));
  const linhas=(dados.linhas as [string,unknown][])||[];
  const comparativos=(dados.comparativos as {nome:string;esperado:number;contado:number}[]|undefined);
@@ -97,16 +99,7 @@ export default function CaixaGestao({embutido=false}:{embutido?:boolean}){
   try{
    await caixaIndividual(registro&&!registro.funcionario_id?"regularizar_legado":"decidir",{revisao_id:id,aprovar,parecer:revisao.trim()||null});
    if(aprovar&&registro){
-    const comparativos=[
-     {nome:"Dinheiro",esperado:Number(registro.dinheiro_esperado||0),contado:Number(registro.dinheiro||0)},
-     {nome:"PIX",esperado:Number(registro.pix_esperado||0),contado:Number(registro.pix||0)},
-     {nome:"Cartão",esperado:Number(registro.cartao_esperado||0),contado:Number(registro.cartao||0)}
-    ];
-    const totalEsperado=comparativos.reduce((a,c)=>a+c.esperado,0);
-    const totalContado=comparativos.reduce((a,c)=>a+c.contado,0);
-    const recibo:Obj={titulo:"FECHAMENTO DE CAIXA",situacao:"APROVADO",numero:registro.numero,operador:registro.operador_nome||"Não identificado",aprovador:"Administrador",comparativos,linhas:[["Total esperado",totalEsperado],["Total contado",totalContado],["Resultado",classificacao(totalContado-totalEsperado)],["Justificativa",revisao.trim()||"Não informada"]]};
-    setUltimoComprovante(recibo);
-    imprimirTermico(recibo);
+    try{await imprimirHistorico({turno_id:registro.caixa_turno_id},false,true);}catch(e){setErro("Fechamento aprovado, mas não foi possível imprimir: "+(e instanceof Error?e.message:String(e)));}
    }
   }catch(e){setBusy(false);setErro(e instanceof Error?e.message:"Falha ao decidir");return}
   setBusy(false);setPareceres(v=>({...v,[String(id)]:""}));setAviso(aprovar?"Fechamento aprovado. Comprovante disponível para impressão.":"Contagem devolvida para recontagem.");void carregar(empresa,usuario,papel);
@@ -126,40 +119,14 @@ export default function CaixaGestao({embutido=false}:{embutido?:boolean}){
  const resumo=(conf?.resumo||{}) as Obj;
  const px=Number(conf?.pix_esperado||0),cx=Number(conf?.cartao_esperado||0),dx=Number(resumo.saldo_esperado||0);
  const linhas: [string,unknown][]=[["Saldo inicial",resumo.saldo_inicial],["Vendas dinheiro (bruto)",resumo.vendas_dinheiro],["Troco",-Number(resumo.troco||0)],["PIX",resumo.vendas_pix],["Cartão",resumo.vendas_cartao],["Suprimentos",resumo.suprimentos],["Sangrias",-Number(resumo.sangrias||0)],["Entradas de trocas (dinheiro)",resumo.trocas_dinheiro],["Reembolsos (dinheiro)",-Number(resumo.reembolsos_dinheiro||0)],["Dinheiro esperado",dx],["Dinheiro contado",conf?.dinheiro_informado],["Diferença em dinheiro",Number(conf?.dinheiro_informado||0)-dx],["PIX esperado",px],["PIX informado",conf?.pix_informado],["Cartão esperado",cx],["Cartão informado",conf?.cartao_informado]];
-  async function imprimirHistorico(h:Obj){
-   if(!db||busy)return;
+  async function imprimirHistorico(h:Obj,reimpressao=true,aposAprovacao=false){
+   if(!db||papel!=="administrador"||(busy&&!aposAprovacao))return;
    setErro("");setBusy(true);
    try{
-    // A API valida a sessao individual do administrador e recupera a contagem
-    // aprovada pelo service_role, sem expor esta tabela diretamente ao navegador.
-    const resultado=await caixaIndividual("comprovante_historico",{turno_id:h.turno_id}) as Obj;
-    const r=resultado.contagem as Obj;
-    const v=resultado.resumo as Obj;
-    const t=resultado.turno as Obj;
-    if(!r||!v||!t)throw new Error("Dados insuficientes para imprimir o fechamento.");
-    const numero=(valor:unknown,nome:string)=>{
-     if(valor===null||valor===undefined||valor==="")throw new Error(`Valor ausente: ${nome}`);
-     const n=Number(valor);
-     if(!Number.isFinite(n))throw new Error(`Valor inválido: ${nome}`);
-     return n;
-    };
-    const dinheiroEsperado=numero(v.saldo_esperado,"dinheiro esperado");
-    const pixEsperado=numero(v.vendas_pix,"vendas PIX")+numero(v.trocas_pix,"trocas PIX")-numero(v.reembolsos_pix,"reembolsos PIX");
-    const cartaoEsperado=numero(v.vendas_cartao,"vendas cartão")+numero(v.trocas_cartao,"trocas cartão")-numero(v.reembolsos_cartao,"reembolsos cartão");
-    const comparativos=[
-     {nome:"Dinheiro",esperado:dinheiroEsperado,contado:numero(r.dinheiro,"dinheiro contado")},
-     {nome:"PIX",esperado:pixEsperado,contado:numero(r.pix,"PIX contado")},
-     {nome:"Cartão",esperado:cartaoEsperado,contado:numero(r.cartao,"cartão contado")}
-    ];
-    const totalEsperado=comparativos.reduce((a,c)=>a+c.esperado,0);
-    const totalContado=comparativos.reduce((a,c)=>a+c.contado,0);
-    const recibo:Obj={titulo:"FECHAMENTO DE CAIXA",situacao:"APROVADO · REIMPRESSÃO",numero:t.numero,
-     operador:resultado.operador_nome||"Não identificado (turno antigo)",
-     aprovador:resultado.aprovador_nome||"Administração",comparativos,
-     linhas:[["Total esperado",totalEsperado],["Total contado",totalContado],
-      ["Resultado",classificacao(totalContado-totalEsperado)],["Justificativa",r.parecer||"Não informada"]]};
-    setUltimoComprovante(recibo);imprimirTermico(recibo);
-   }catch(e){setErro(e instanceof Error?e.message:"Falha ao reimprimir o fechamento");}
+    const resultado=await caixaIndividual("comprovante_historico",{turno_id:h.turno_id,resumo_operador:true}) as Obj;
+    const recibo:Obj={...resultado,reimpressao};
+    setUltimoComprovante({...recibo,reimpressao:true});imprimirTermico(recibo);
+   }catch(e){setErro((aposAprovacao?"Fechamento aprovado. Falha na impressão: ":"")+(e instanceof Error?e.message:"Falha ao imprimir o fechamento"));}
    finally{setBusy(false)}
   }
  const imprimeAtual=()=>{if(!turno||!conf)return;imprimirTermico({numero:turno.numero,operador:usuario,linhas})};

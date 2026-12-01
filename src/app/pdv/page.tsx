@@ -150,6 +150,7 @@ export default function PDV() {
   const [fechamentoCarregando,setFechamentoCarregando]=useState(false);
   const [fechamentoEnviando,setFechamentoEnviando]=useState(false);
   const parseFechamento=(valor:string)=>{
+    if(!valor.trim())return 0;
     const limpo=valor.trim().replace(/\./g,"").replace(",",".");
     return /^\d+(?:\.\d{1,2})?$/.test(limpo)?Math.round(Number(limpo)*100):null;
   };
@@ -178,7 +179,7 @@ export default function PDV() {
     const d=parseFechamento(fechamentoValores.dinheiro);
     const p=parseFechamento(fechamentoValores.pix);
     const c=parseFechamento(fechamentoValores.cartao);
-    if(d===null||p===null||c===null){setFechamentoErro("Informe os três valores válidos, inclusive zero quando necessário.");return;}
+    if(d===null||p===null||c===null){setFechamentoErro("Informe valores monetários válidos e não negativos. Campos vazios equivalem a zero.");return;}
     if(!window.confirm("Enviar a contagem cega para aprovação do supervisor?"))return;
     setFechamentoEnviando(true);setFechamentoErro("");
     try{
@@ -209,8 +210,6 @@ export default function PDV() {
   const [trocaPDVQtd,setTrocaPDVQtd]=useState("1");
   const [trocaPDVCondicao,setTrocaPDVCondicao]=useState("bom");
   const [trocaPDVFinalizar,setTrocaPDVFinalizar]=useState(false);
-  const [trocaPagamento,setTrocaPagamento]=useState({dinheiro:"",pix:"",cartao:""});
-  const trocaPagamentoRefs=useRef<Record<string,HTMLInputElement|null>>({});
   const [trocaErroPagamento,setTrocaErroPagamento]=useState("");
 
   const [trocaPDVSemVenda,setTrocaPDVSemVenda]=useState(false);
@@ -1193,28 +1192,16 @@ export default function PDV() {
         if(cadastroRapido)return;
         if(trocaPDVBuscaAberta){if(e.key==="F2"){e.preventDefault();if(!e.repeat){setTrocaPDVCatalogoFiltro("");setTrocaPDVCatalogoAberto(true);}return;}if(e.key==="Escape"){e.preventDefault();if(trocaPDVCatalogoAberto)setTrocaPDVCatalogoAberto(false);else setTrocaPDVBuscaAberta(false);}return;}
         if(trocaPDVFinalizar){
-          if(e.key==="Escape"){e.preventDefault();setTrocaPDVFinalizar(false);return;}
-          if(["F1","F2","F3"].includes(e.key)){
-            e.preventDefault();
-            if(e.repeat)return;
-            const campo=e.key==="F1"?"dinheiro":e.key==="F2"?"pix":"cartao";
-            if(trocaPDVDiferenca>0){
-              const entrada=trocaPagamentoRefs.current[campo];
-              entrada?.focus();entrada?.select();
-            }else if(trocaPDVDiferenca<0){
-              setTrocaDestino("reembolso");setTrocaForma(campo);
-              setTrocaErroPagamento("");
-            }
-            return;
+          if(configurandoCartao){
+            if(e.key==="Escape"){e.preventDefault();setConfigurandoCartao(null);}
+            if(e.key==="Enter"&&(e.target as HTMLElement)?.tagName!=="SELECT"){e.preventDefault();concluirConfiguracaoCartao();}
+            if(e.key.startsWith("F"))e.preventDefault();return;
           }
-          if(e.key==="F4"&&trocaPDVDiferenca<0){
-            e.preventDefault();if(!e.repeat){setTrocaDestino("credito");setTrocaErroPagamento("");}return;
+          if(e.key==="Escape"){e.preventDefault();fecharPagamentoTroca();return;}
+          if(trocaPDVDiferenca>0&&["F1","F2","F3","F4"].includes(e.key)){
+            e.preventDefault();if(!e.repeat)focarPagamento(({F1:"dinheiro",F2:"pix",F3:"cartao_debito",F4:"cartao_credito"} as Record<string,string>)[e.key]);return;
           }
-          if(e.key==="F12"){
-            e.preventDefault();
-            if(!e.repeat)setTrocaErroPagamento("Modo de teste: a confirmação ainda está bloqueada até a integração segura com o caixa e o estoque.");
-            return;
-          }
+          if(e.key==="F12"){e.preventDefault();if(!e.repeat)setTrocaErroPagamento("Modo de teste: integração financeira pendente.");return;}
           return;
         }
         if(cancelamentoAberto){
@@ -1247,7 +1234,7 @@ export default function PDV() {
           return;
         }
         if(!modalCliente&&!modalPesquisa&&e.key==="F9"){e.preventDefault();cancelarLancamento();return;}
-        if(!modalCliente&&!modalPesquisa&&e.key==="F12"){e.preventDefault();if(trocaPDVAtiva){setTrocaPDVFinalizar(true);}else if(carrinho.length)abrirPagamento();return;}
+        if(!modalCliente&&!modalPesquisa&&e.key==="F12"){e.preventDefault();if(trocaPDVAtiva){abrirPagamentoTroca();}else if(carrinho.length)abrirPagamento();return;}
         
         if(e.key==="F2"){e.preventDefault();if(!e.repeat){if(modalCliente){setAbaBuscaRapida("produtos");setIndiceRapido(0);}else{setModalPesquisa(false);void abrirPesquisaCliente();}}return;}
         if(e.key==="F3"){e.preventDefault();if(!e.repeat){if(modalCliente){setAbaBuscaRapida("clientes");setIndiceRapido(0);}else{setModalPesquisa(false);void abrirPesquisaCliente("clientes");}}return;}
@@ -1391,7 +1378,10 @@ export default function PDV() {
     setConfigurandoCartao(null);
   }
   function focarPagamento(campo:string){window.requestAnimationFrame(()=>pagamentoRefs.current[campo]?.focus());}
-  function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){setTrocaPDVFinalizar(true);return;}setErroPagamento("");setModalOperacao("pagamento");}
+  function limparPagamentoTroca(){setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setTrocaErroPagamento("");setErroPagamento("");}
+  function abrirPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(true);}
+  function fecharPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(false);}
+  function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}setErroPagamento("");setModalOperacao("pagamento");}
   function fecharPagamento(){if(finalizandoRef.current || operacaoEnviada)return;setConfigurandoCartao(null);setModalOperacao(null);}
   async function confirmarPagamento(){
     if(finalizandoRef.current || configurandoCartao || vendaConfirmada || !pagamentoValido || !supabase || !empresaId || !turno)return;
@@ -1612,9 +1602,9 @@ export default function PDV() {
   const trocaPDVValorDevolvido=trocaPDVItem&&(trocaPDVVenda||trocaPDVSemVenda)?Math.round(Number(trocaPDVQtd)*Number(trocaPDVItem.preco_unitario)*(Number(trocaPDVVenda?.subtotal)>0?Number(trocaPDVVenda?.total)/Number(trocaPDVVenda?.subtotal):1)*100)/100:0;
   const trocaPDVDiferenca=Math.round((total-trocaPDVValorDevolvido)*100)/100;
   const trocaAReceber=Math.max(0,Math.round(trocaPDVDiferenca*100));
-  const trocaRecebido=Object.values(trocaPagamento).reduce((s,v)=>s+centavos(v),0);
-  const trocaPagamentoValido=Object.values(trocaPagamento).every(v=>!v.trim()||/^\d+(?:[.,]\d{1,2})?$/.test(v.trim()));
-  const trocaNaoDinheiro=centavos(trocaPagamento.pix)+centavos(trocaPagamento.cartao);
+  const trocaRecebido=[pagamentos.dinheiro,pagamentos.pix,pagamentos.debito,pagamentos.credito].reduce((s,v)=>s+centavos(v),0);
+  const trocaPagamentoValido=[pagamentos.dinheiro,pagamentos.pix,pagamentos.debito,pagamentos.credito].every(v=>!v.trim()||/^\d+(?:[.,]\d{1,2})?$/.test(v.trim()));
+  const trocaNaoDinheiro=centavos(pagamentos.pix)+centavos(pagamentos.debito)+centavos(pagamentos.credito);
   const trocaRestante=Math.max(0,trocaAReceber-trocaRecebido);
   const trocaTroco=Math.max(0,trocaRecebido-trocaAReceber);
 
@@ -1969,7 +1959,7 @@ export default function PDV() {
           <button type="button" disabled={fechamentoEnviando} onClick={()=>setFechamentoAberto(false)} style={{background:"#ffffff20",border:"1px solid #ffffff55",color:"#fff",borderRadius:8,padding:9,cursor:"pointer"}}>× Fechar</button>
         </header>
         <div style={{padding:22,display:"grid",gap:15,color:"#193354"}}>
-          <p style={{margin:0,fontSize:13,lineHeight:1.5,color:"#516782"}}>Informe os valores efetivamente encontrados. Os valores esperados não serão exibidos ao operador. O fechamento definitivo depende de aprovação.</p>
+          <p style={{margin:0,fontSize:13,lineHeight:1.5,color:"#516782"}}>Informe os valores efetivamente encontrados. Campos vazios serão considerados R$ 0,00. Os valores esperados não serão exibidos ao operador. O fechamento definitivo depende de aprovação.</p>
           {fechamentoCarregando?<p>Consultando situação do turno...</p>:fechamentoStatus?<p role="status" style={{background:"#eaf7ef",color:"#176b43",padding:13,borderRadius:9}}>{fechamentoStatus}</p>:<>
             {([ ["dinheiro","Dinheiro contado na gaveta"],["pix","Total dos comprovantes PIX"],["cartao","Total dos comprovantes de cartão"] ] as const).map(([chave,rotulo])=><label key={chave} style={{display:"grid",gap:7,fontWeight:700,fontSize:13}}>{rotulo} (R$)
               <NumericInput decimalSeparator="," inputMode="decimal" autoComplete="off" placeholder="0,00" value={fechamentoValores[chave]} onChange={e=>setFechamentoValores(v=>({...v,[chave]:e.target.value}))} disabled={fechamentoEnviando} style={{width:"100%",boxSizing:"border-box",padding:12,border:"1px solid #cbd5e1",borderRadius:9,fontSize:16}}/>
@@ -2167,14 +2157,22 @@ export default function PDV() {
       {trocaPDVCarregando&&<p>Consultando vendas...</p>}{trocaPDVErro&&<p className="ev-hist-erro" role="alert">{trocaPDVErro}</p>}
       <p className="ev-troca-pdv-aviso">Modo de teste: nenhuma movimentação será gravada.</p>
     </section></div>}
-    {trocaPDVFinalizar&&trocaPDVAtiva&&<div className="ev-venda-overlay"><section className="ev-operacao-dialog ev-pagamento-novo ev-troca-pagamento" role="dialog" aria-modal="true" aria-label="Confirmando troca">
-      <header><h2>CONFIRMANDO TROCA</h2><button type="button" onClick={()=>setTrocaPDVFinalizar(false)} aria-label="Fechar">×</button></header>
+    {trocaPDVFinalizar&&trocaPDVAtiva&&<div className="ev-venda-overlay ev-pag-overlay-ajustado"><section className="ev-operacao-dialog ev-pagamento-novo ev-pag-compacto" role="dialog" aria-modal="true" aria-label="Confirmando troca">
+      <header><h2>CONFIRMANDO TROCA</h2><button type="button" onClick={fecharPagamentoTroca} aria-label="Fechar">×</button></header>
       <div className="ev-pag-resumo"><span>{trocaPDVDiferenca>0?"DIFERENÇA A PAGAR":trocaPDVDiferenca<0?"DIFERENÇA A DEVOLVER":"TROCA SEM DIFERENÇA"}</span><strong>{dinheiro(Math.abs(trocaPDVDiferenca))}</strong></div>
       <div className="ev-troca-pagamento-origem"><span>Produto devolvido: <strong>{dinheiro(trocaPDVValorDevolvido)}</strong></span><span>Produtos novos: <strong>{dinheiro(total)}</strong></span></div>
       {trocaPDVDiferenca>0?<>
-        <p className="ev-pag-instrucao">INFORME OS VALORES RECEBIDOS — PODE UTILIZAR MAIS DE UMA FORMA</p>
-        <div className="ev-pag-campos">{([{"campo":"dinheiro","rotulo":"DINHEIRO","tecla":"F1"},{"campo":"pix","rotulo":"PIX","tecla":"F2"},{"campo":"cartao","rotulo":"CARTÃO CRÉDITO/DÉBITO","tecla":"F3"}] as const).map(f=><label key={f.campo} className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{trocaPagamentoRefs.current[f.campo]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" value={trocaPagamento[f.campo]} onChange={e=>{if(/^[\d.,]*$/.test(e.target.value)){setTrocaPagamento(v=>({...v,[f.campo]:e.target.value}));setTrocaErroPagamento("");}}}/></div></label>)}</div>
-        <div className="ev-pag-totais"><div><span>TOTAL A PAGAR</span><strong>{dinheiro(trocaAReceber/100)}</strong></div><div><span>TOTAL RECEBIDO</span><strong>{dinheiro(trocaRecebido/100)}</strong></div>{trocaRestante>0&&<div className="ev-pag-restante"><span>RESTANTE</span><strong>{dinheiro(trocaRestante/100)}</strong></div>}<div className="ev-pag-troco"><span>TROCO</span><strong>{dinheiro(trocaTroco/100)}</strong></div></div>
+        <div className="ev-pag-duas-colunas"><div className="ev-pag-meios">        <p className="ev-pag-instrucao">Formas de pagamento</p>
+        <div className="ev-pag-campos">
+          {([{"campo":"dinheiro","rotulo":"Dinheiro","tecla":"F1"},{"campo":"pix","rotulo":"PIX","tecla":"F2"}] as const).map(f=><label key={f.campo} className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current[f.campo]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" value={pagamentos[f.campo]} onChange={e=>alterarPagamento(f.campo,e.target.value)}/></div></label>)}
+          {([{"modalidade":"debito","rotulo":"Débito","tecla":"F3"},{"modalidade":"credito","rotulo":"Crédito","tecla":"F4"}] as const).map(f=><div key={f.modalidade} style={{display:"grid",gap:5}}>
+            <label className="ev-pag-linha"><span>{f.rotulo} <small>({f.tecla})</small></span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current["cartao_"+f.modalidade]=el;}} inputMode="decimal" aria-label={f.rotulo} placeholder="0,00" disabled={operacaoEnviada} value={pagamentos[f.modalidade]} onFocus={()=>selecionarModalidadeCartao(f.modalidade)} onChange={e=>alterarPagamento(f.modalidade,e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();if(centavos(e.currentTarget.value)>0&&!operacaoEnviada)abrirConfiguracaoCartao(f.modalidade);}}} onBlur={()=>{if(centavos(pagamentos[f.modalidade])>0&&!cartoesConfigurados[f.modalidade]&&!configurandoCartao&&!operacaoEnviada)abrirConfiguracaoCartao(f.modalidade);}}/></div></label>
+            {centavos(pagamentos[f.modalidade])>0&&cartoesConfigurados[f.modalidade]&&<div className="ev-cartao-resumo">
+              <span>{f.modalidade==="debito"?`Débito · ${{visa:"Visa",mastercard:"Mastercard",elo:"Elo"}[bandeiraDebito]||bandeiraDebito}`:`Crédito · ${{visa:"Visa",mastercard:"Mastercard",elo:"Elo",amex:"Amex",diners:"Diners"}[bandeiraCredito]||bandeiraCredito} · ${cartaoParcelas}x`}</span>
+            </div>}
+          </div>)}
+        </div>
+</div><div className="ev-pag-financeiro"><h3>Resumo da troca</h3><div className="ev-pag-resumo ev-pag-valor-receber"><span>Diferença a receber</span><strong>{dinheiro(trocaAReceber/100)}</strong></div><div className="ev-pag-totais"><div><span>Total recebido</span><strong>{dinheiro(trocaRecebido/100)}</strong></div>{trocaRestante>0&&<div className="ev-pag-restante"><span>Restante</span><strong>{dinheiro(trocaRestante/100)}</strong></div>}{trocaTroco>0&&<div className="ev-pag-troco"><span>Troco</span><strong>{dinheiro(trocaTroco/100)}</strong></div>}</div></div></div>
         {!trocaPagamentoValido&&<p className="ev-pag-erro" role="alert">Informe valores com até duas casas decimais.</p>}
         {trocaNaoDinheiro>trocaAReceber&&<p className="ev-pag-erro" role="alert">PIX e cartão não podem ultrapassar a diferença a pagar.</p>}
       </>:trocaPDVDiferenca<0?<>
@@ -2185,7 +2183,7 @@ export default function PDV() {
       </>:<div className="ev-pag-totais"><div><span>DIFERENÇA FINANCEIRA</span><strong>R$ 0,00</strong></div></div>}
       {trocaErroPagamento&&<p className="ev-pag-erro" role="alert">{trocaErroPagamento}</p>}
       <p className="ev-pag-nota">MODO DE TESTE — nenhuma movimentação de estoque ou caixa será registrada. A confirmação permanece desabilitada até a integração financeira.</p>
-      <footer><button type="button" onClick={()=>setTrocaPDVFinalizar(false)}>Voltar à troca (Esc)</button><button type="button" disabled title="Aguardando integração segura com estoque e fechamento de caixa">Confirmar troca (F12)</button></footer>
+      <footer><button type="button" onClick={fecharPagamentoTroca}>Voltar à troca (Esc)</button><button type="button" disabled title="Aguardando integração segura com estoque e fechamento de caixa">Confirmar troca (F12)</button></footer>
     </section></div>}
     {modalOperacao&&<div className={`ev-venda-overlay${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-overlay-ajustado":""}`}><section className={`ev-operacao-dialog ev-pagamento-novo${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-compacto":""}`} role="dialog" aria-modal="true" aria-label={modalOperacao==="pagamento"?"Confirmando pagamento":"Troca ou devolução"}>
       <header><h2>{modalOperacao==="pagamento"?"CONFIRMAÇÃO DE PAGAMENTO":"Troca ou devolução"}</h2><button type="button" onClick={()=>{if(vendaConfirmada)novaVendaAposConfirmacao();else fecharPagamento();}} disabled={finalizandoVenda} aria-label="Fechar">×</button></header>
@@ -2227,7 +2225,7 @@ export default function PDV() {
         <footer><button type="button" disabled={finalizandoVenda||operacaoEnviada} onClick={fecharPagamento}>Voltar à venda (Esc)</button><button type="button" disabled={finalizandoVenda||!pagamentoValido} onClick={()=>void confirmarPagamento()}>{finalizandoVenda?"Registrando venda...":operacaoEnviada?"Consultar / tentar novamente (F12)":"Confirmar pagamento (F12)"}</button></footer>
       </>:<><p>As trocas e devoluções precisam identificar a venda original e seus itens, para registrar corretamente o estorno e a movimentação de estoque.</p><p className="ev-operacao-aviso">A operação será disponibilizada após a criação do histórico de vendas e do procedimento de estorno no Supabase. Nenhum estoque será alterado.</p><footer><button type="button" onClick={()=>setModalOperacao(null)}>Voltar à venda (Esc)</button></footer></>}
     </section></div>}
-    {configurandoCartao&&modalOperacao==="pagamento"&&!vendaConfirmada&&<div className="ev-cartao-overlay" onMouseDown={e=>e.stopPropagation()}>
+    {configurandoCartao&&(modalOperacao==="pagamento"||trocaPDVFinalizar)&&!vendaConfirmada&&<div className="ev-cartao-overlay" onMouseDown={e=>e.stopPropagation()}>
       <section className="ev-cartao-dialog" role="dialog" aria-modal="true" aria-label={`Configurar cartão de ${configurandoCartao}`}>
         <header><h2>Configurar Cartão de {configurandoCartao==="debito"?"Débito":"Crédito"}</h2><button type="button" onClick={()=>setConfigurandoCartao(null)} aria-label="Fechar configuração">×</button></header>
         <div className="ev-cartao-conteudo">
