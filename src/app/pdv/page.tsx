@@ -1,4 +1,5 @@
 "use client";
+import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
 import NumericInput from "../NumericInput";
 
 
@@ -837,7 +838,7 @@ export default function PDV() {
       if(itensConsulta.error)throw new Error("Itens: "+itensConsulta.error.message);
       if(pagamentosConsulta.error)throw new Error("Pagamentos: "+pagamentosConsulta.error.message);
       const registros=(itensConsulta.data||[]) as Record<string,unknown>[];
-      const pagos=(pagamentosConsulta.data||[]) as Record<string,unknown>[];
+      const pagos=pagamentosLiquidos((pagamentosConsulta.data||[]) as Record<string,unknown>[],venda);
       if(!registros.length||!pagos.length)throw new Error("Itens ou pagamentos não encontrados. Não é seguro imprimir a segunda via.");
       const totalVenda=historicoValor(venda,"total","valor_total");
       const somaPagamentos=pagos.reduce((a,p)=>a+Math.round(Number(p.valor||0)*100),0);

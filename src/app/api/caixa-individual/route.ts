@@ -1,3 +1,4 @@
+import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
 import {NextRequest,NextResponse} from 'next/server';
 import {createClient} from '@supabase/supabase-js';
 import {company} from '@/lib/funcionarios-server';
@@ -44,10 +45,12 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    if(t.error)throw new Error(t.error.message);if(!t.data)return fail('Turno aberto não encontrado',404);
    const r=await usuario.rpc('evolux_resumo_caixa',{p_caixa_turno_id:id});if(r.error)return fail(r.error.message);if(!r.data)return fail('Resumo indisponível',500);
    const vendas:Record<string,unknown>[]=[];
-   for(let offset=0;;offset+=500){const v=await admin.from('vendas').select('id,numero,total,criada_em').eq('empresa_id',f.empresaId).eq('caixa_turno_id',id).eq('situacao','concluida').order('id').range(offset,offset+499);if(v.error)throw new Error(v.error.message);vendas.push(...(v.data||[]));if((v.data||[]).length<500)break;}
+   for(let offset=0;;offset+=500){const v=await admin.from('vendas').select('id,numero,total,troco,criada_em').eq('empresa_id',f.empresaId).eq('caixa_turno_id',id).eq('situacao','concluida').order('id').range(offset,offset+499);if(v.error)throw new Error(v.error.message);vendas.push(...(v.data||[]));if((v.data||[]).length<500)break;}
    const totais={dinheiro:0,pix:0,credito:0,debito:0,cartao_sem_modalidade:0,outros:0};
    const pagamentos=new Map<string,Record<string,unknown>[]>();
    for(let i=0;i<vendas.length;i+=100){const ids=vendas.slice(i,i+100).map(v=>String(v.id));for(let offset=0;;offset+=500){const p=await admin.from('venda_pagamentos').select('id,venda_id,forma,valor,modalidade,bandeira,parcelas').in('venda_id',ids).order('id').range(offset,offset+499);if(p.error)throw new Error(p.error.message);for(const x of p.data||[]){const k=x.forma==='dinheiro'?'dinheiro':x.forma==='pix'?'pix':x.forma==='cartao'?(x.modalidade==='credito'?'credito':x.modalidade==='debito'?'debito':'cartao_sem_modalidade'):'outros';totais[k]+=Math.round(Number(x.valor)*100);const lista=pagamentos.get(x.venda_id)||[];lista.push(x);pagamentos.set(x.venda_id,lista);}if((p.data||[]).length<500)break;}}
+   totais.dinheiro=0;
+   for(const v of vendas){const id=String(v.id);const liquidos=pagamentosLiquidos(pagamentos.get(id)||[],v);pagamentos.set(id,liquidos);totais.dinheiro+=liquidos.filter(p=>p.forma==='dinheiro').reduce((a,p)=>a+Math.round(Number(p.valor)*100),0);}
    return NextResponse.json({turno:t.data,resumo:r.data,totais:Object.fromEntries(Object.entries(totais).map(([k,v])=>[k,v/100])),total_vendas:vendas.reduce((a,v)=>a+Math.round(Number(v.total)*100),0)/100,vendas:vendas.sort((a,b)=>String(b.criada_em).localeCompare(String(a.criada_em))).map(v=>({...v,pagamentos:pagamentos.get(String(v.id))||[]}))},{headers});
   }
   if(action==='estornos'||action==='confirmar_estorno'){

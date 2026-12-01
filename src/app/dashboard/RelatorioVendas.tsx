@@ -1,4 +1,5 @@
 'use client';
+import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
 import {useState,useEffect,useRef} from 'react';
 type R=Record<string,any>;
 type Dados=Record<string,R[]>;
@@ -21,7 +22,7 @@ export default function RelatorioVendas({fechar,token}:{fechar:()=>void;token:()
  const itemOk=(_i:R)=>true;
  const filtroItem=false;const linhas:R[]=[];let bruto=0,desconto=0,canceladas=0,cmv=0,semCusto=0,contagem=0;
  for(const v of filtrados){const todos=porVenda.get(v.id)||[],items=todos.filter(itemOk);if(filtroItem&&!items.length)continue;const base=Number(v.subtotal),desc=Number(v.desconto||0);const selecionado=filtroItem?items:todos;const sub=filtroItem?items.reduce((s,i)=>s+Number(i.subtotal),0):base;const abat=base?desc*sub/base:0;const liquido=sub-abat;if(v.situacao==='cancelada'){canceladas+=liquido;continue;}if(v.situacao!=='concluida')continue;contagem++;bruto+=sub;desconto+=abat;const custo=selecionado.length&&selecionado.every(i=>i.custo_unitario!=null&&Number(i.custo_unitario)>=0)?selecionado.reduce((s,i)=>s+Number(i.custo_unitario)*Number(i.quantidade),0):null;if(custo===null)semCusto++;else cmv+=custo;
- const pagamentos={dinheiro:0,pix:0,debito:0,credito:0,cartao:0};for(const p of (d.pagamentos||[]).filter(p=>p.venda_id===v.id)){const k=p.forma==='cartao'&&['debito','credito'].includes(p.modalidade)?p.modalidade:p.forma;if(k in pagamentos)pagamentos[k as keyof typeof pagamentos]+=Number(p.valor||0);}pagamentos.dinheiro-=Number(v.troco||0);
+ const pagamentos={dinheiro:0,pix:0,debito:0,credito:0,cartao:0};for(const p of pagamentosLiquidos((d.pagamentos||[]).filter(p=>p.venda_id===v.id),v)){const k=p.forma==='cartao'&&['debito','credito'].includes(p.modalidade)?p.modalidade:p.forma;if(k in pagamentos)pagamentos[k as keyof typeof pagamentos]+=Number(p.valor||0);}
  const comum={pagamentos,desconto:abat,data:v.criada_em,numero:v.numero,cliente:cl.get(v.cliente_id)?.nome||'Consumidor',vendedor:fu.get(tu.get(v.caixa_turno_id)?.funcionario_id)?.nome||'Não identificado',turno:tu.get(v.caixa_turno_id)?.numero||'—'};
  if(det==='item'){for(const i of selecionado){const val=Number(i.subtotal),liq=val-(base?desc*val/base:0);linhas.push({...comum,produto:i.descricao,quantidade:i.quantidade,desconto:val-liq,total:liq,custo:i.custo_unitario==null?null:Number(i.custo_unitario)*Number(i.quantidade)});}}else linhas.push({...comum,total:liquido,custo});}
  linhas.sort((a,b)=>ord==='valor'?b.total-a.total:ord==='numero'?Number(b.numero)-Number(a.numero):String(b.data).localeCompare(String(a.data)));
