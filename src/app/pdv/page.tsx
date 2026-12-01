@@ -1198,6 +1198,7 @@ export default function PDV() {
             if(e.key.startsWith("F"))e.preventDefault();return;
           }
           if(e.key==="Escape"){e.preventDefault();fecharPagamentoTroca();return;}
+          if(trocaPDVDiferenca>0&&e.key==="F6"){e.preventDefault();focarPagamento("desconto");return;}
           if(trocaPDVDiferenca>0&&["F1","F2","F3","F4"].includes(e.key)){
             e.preventDefault();if(!e.repeat)focarPagamento(({F1:"dinheiro",F2:"pix",F3:"cartao_debito",F4:"cartao_credito"} as Record<string,string>)[e.key]);return;
           }
@@ -1333,8 +1334,8 @@ export default function PDV() {
 
   const encontrados = useMemo(() => {
     const termo = busca.trim().toLocaleLowerCase("pt-BR");
-    if (!termo) return produtos.slice(0, 40);
-    return produtos.filter(p => p.descricao.toLocaleLowerCase("pt-BR").includes(termo) || String(p.codigo).includes(termo) || (p.codigo_barras || "").includes(termo)).slice(0, 40);
+    if (!termo) return [];
+    return produtos.filter(p => p.descricao.toLocaleLowerCase("pt-BR").includes(termo) || String(p.codigo).includes(termo) || (p.codigo_barras || "").includes(termo)).sort((a,b)=>a.descricao.localeCompare(b.descricao,"pt-BR"));
   }, [busca, produtos]);
   const total = carrinho.reduce((s, l) => s + Number(l.produto.preco_venda) * l.quantidade, 0);
   const unidades = carrinho.reduce((s, l) => s + l.quantidade, 0);
@@ -1378,7 +1379,7 @@ export default function PDV() {
     setConfigurandoCartao(null);
   }
   function focarPagamento(campo:string){window.requestAnimationFrame(()=>pagamentoRefs.current[campo]?.focus());}
-  function limparPagamentoTroca(){setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setTrocaErroPagamento("");setErroPagamento("");}
+  function limparPagamentoTroca(){setDescontoPagamento("");setDescontoTipo("valor");setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setTrocaErroPagamento("");setErroPagamento("");}
   function abrirPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(true);}
   function fecharPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(false);}
   function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}setErroPagamento("");setModalOperacao("pagamento");}
@@ -1590,6 +1591,15 @@ export default function PDV() {
     buscaRef.current?.focus();
   }
   useEffect(() => { setSelecionado(0); }, [busca]);
+  useEffect(() => {
+    const lista = document.querySelector(".ev-pdv-sugestoes");
+    const item = lista?.querySelector("button.ativo");
+    if (lista && item) {
+      const a = lista.getBoundingClientRect(), b = item.getBoundingClientRect();
+      if (b.top < a.top) lista.scrollTop -= a.top - b.top;
+      else if (b.bottom > a.bottom) lista.scrollTop += b.bottom - a.bottom;
+    }
+  }, [selecionado, busca, encontrados]);
   // A pesquisa por descrição trata Enter e setas no próprio campo.
   // O listener principal acima mantém os atalhos globais do PDV.
 
@@ -1601,12 +1611,15 @@ export default function PDV() {
 
   const trocaPDVValorDevolvido=trocaPDVItem&&(trocaPDVVenda||trocaPDVSemVenda)?Math.round(Number(trocaPDVQtd)*Number(trocaPDVItem.preco_unitario)*(Number(trocaPDVVenda?.subtotal)>0?Number(trocaPDVVenda?.total)/Number(trocaPDVVenda?.subtotal):1)*100)/100:0;
   const trocaPDVDiferenca=Math.round((total-trocaPDVValorDevolvido)*100)/100;
-  const trocaAReceber=Math.max(0,Math.round(trocaPDVDiferenca*100));
+  const trocaBrutoCentavos=Math.max(0,Math.round(trocaPDVDiferenca*100));
+  const trocaDescontoCentavos=descontoTipo==="percentual"?Math.round(trocaBrutoCentavos*(Number(descontoPagamento.replace(",","."))||0)/100):centavos(descontoPagamento);
+  const trocaDescontoValido=(!descontoPagamento.trim()||/^\d+(?:[.,]\d{1,2})?$/.test(descontoPagamento.trim()))&&trocaDescontoCentavos>=0&&trocaDescontoCentavos<=trocaBrutoCentavos&&(descontoTipo!=="percentual"||Number(descontoPagamento.replace(",","."))<=100);
+  const trocaAReceber=trocaBrutoCentavos-(trocaDescontoValido?trocaDescontoCentavos:0);
   const trocaRecebido=[pagamentos.dinheiro,pagamentos.pix,pagamentos.debito,pagamentos.credito].reduce((s,v)=>s+centavos(v),0);
   const trocaPagamentoValido=[pagamentos.dinheiro,pagamentos.pix,pagamentos.debito,pagamentos.credito].every(v=>!v.trim()||/^\d+(?:[.,]\d{1,2})?$/.test(v.trim()));
   const trocaNaoDinheiro=centavos(pagamentos.pix)+centavos(pagamentos.debito)+centavos(pagamentos.credito);
   const trocaRestante=Math.max(0,trocaAReceber-trocaRecebido);
-  const trocaTroco=Math.max(0,trocaRecebido-trocaAReceber);
+  const trocaTroco=Math.min(centavos(pagamentos.dinheiro),Math.max(0,trocaRecebido-trocaAReceber));
 
   // Aguarda a inicialização antes de renderizar a interface operacional.
   // O carregamento usa estilos inline para não exibir o PDV sem CSS durante a transição.
@@ -2077,19 +2090,19 @@ export default function PDV() {
               const termo=e.currentTarget.value.trim().toLocaleLowerCase("pt-BR");
               if(produtoPendente){confirmarProduto();return;}if(!termo)return;
               const exato=produtos.find(x=>String(x.codigo)===termo||(x.codigo_barras||"")===termo);
-              const produto=exato||encontrados[Math.min(selecionado,Math.min(5,encontrados.length-1))];
+              const produto=exato||encontrados[Math.min(selecionado,encontrados.length-1)];
               if(produto){if(exato)adicionarProdutoDireto(produto,Number(quantidadePendente));else prepararProduto(produto);}
               else {setErro("Produto não encontrado.");setBusca("");}
             }
-            if(e.key==="ArrowDown"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.min(n+1,Math.max(0,Math.min(5,encontrados.length-1))));}
+            if(e.key==="ArrowDown"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.min(n+1,Math.max(0,encontrados.length-1)));}
             if(e.key==="ArrowUp"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.max(0,n-1));}
           }}/></div><button type="button" onClick={()=>void abrirPesquisaCliente()} aria-label="Buscar produtos e clientes (F2)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><small>(F2)</small></button>
 {!produtoPendente && busca.trim() && !produtos.some(p=>String(p.codigo)===busca.trim()||p.codigo_barras===busca.trim()) && <div className="ev-pdv-sugestoes" role="listbox" aria-label="Produtos encontrados">
-            {encontrados.length ? encontrados.slice(0,6).map((p,i)=><button type="button" key={p.id} className={i===selecionado?"ativo":""} onClick={()=>prepararProduto(p)}>
+            {encontrados.length ? encontrados.map((p,i)=><button type="button" key={p.id} className={i===selecionado?"ativo":""} onClick={()=>prepararProduto(p)}>
               <span>{p.descricao}</span><strong>{dinheiro(Number(p.preco_venda))}</strong>
             </button>) : <span className="ev-pdv-sem-resultados">Nenhum produto encontrado</span>}
           </div>}</div>
-<div className="ev-pesquisa-bloco ev-pesquisa-qtd"><div><label htmlFor="ev-pdv-qtd">QUANTIDADE</label><input id="ev-pdv-qtd" ref={quantidadeRef} inputMode="numeric" value={quantidadePendente} onFocus={e=>e.currentTarget.select()} onChange={e=>setQuantidadePendente(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(produtoPendente)confirmarProduto();else buscaRef.current?.focus();}}}/></div><button type="button" disabled={operacaoEnviada||(!produtoPendente&&!busca.trim())} onClick={()=>{if(produtoPendente){confirmarProduto();return;}const termo=busca.trim().toLocaleLowerCase("pt-BR");const produto=produtos.find(x=>String(x.codigo)===termo||(x.codigo_barras||"")===termo)||encontrados[Math.min(selecionado,Math.min(5,encontrados.length-1))];if(produto)adicionarProdutoDireto(produto,Number(quantidadePendente));else setErro("Produto não encontrado.");}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M2 3h3l3 12h12l2-9H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="19" cy="20" r="1.5"/><path d="M14 7v6m-3-3h6"/></svg><small>ADICIONAR</small></button></div>
+<div className="ev-pesquisa-bloco ev-pesquisa-qtd"><div><label htmlFor="ev-pdv-qtd">QUANTIDADE</label><input id="ev-pdv-qtd" ref={quantidadeRef} inputMode="numeric" value={quantidadePendente} onFocus={e=>e.currentTarget.select()} onChange={e=>setQuantidadePendente(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(produtoPendente)confirmarProduto();else buscaRef.current?.focus();}}}/></div><button type="button" disabled={operacaoEnviada||(!produtoPendente&&!busca.trim())} onClick={()=>{if(produtoPendente){confirmarProduto();return;}const termo=busca.trim().toLocaleLowerCase("pt-BR");const produto=produtos.find(x=>String(x.codigo)===termo||(x.codigo_barras||"")===termo)||encontrados[Math.min(selecionado,encontrados.length-1)];if(produto)adicionarProdutoDireto(produto,Number(quantidadePendente));else setErro("Produto não encontrado.");}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M2 3h3l3 12h12l2-9H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="19" cy="20" r="1.5"/><path d="M14 7v6m-3-3h6"/></svg><small>ADICIONAR</small></button></div>
 
           {erro && <div className="ev-pdv-erro" role="alert">{erro}</div>}
       </section>
@@ -2157,7 +2170,7 @@ export default function PDV() {
       {trocaPDVCarregando&&<p>Consultando vendas...</p>}{trocaPDVErro&&<p className="ev-hist-erro" role="alert">{trocaPDVErro}</p>}
       <p className="ev-troca-pdv-aviso">Modo de teste: nenhuma movimentação será gravada.</p>
     </section></div>}
-    {trocaPDVFinalizar&&trocaPDVAtiva&&<div className="ev-venda-overlay ev-pag-overlay-ajustado"><section className="ev-operacao-dialog ev-pagamento-novo ev-pag-compacto" role="dialog" aria-modal="true" aria-label="Confirmando troca">
+    {trocaPDVFinalizar&&trocaPDVAtiva&&<div className="ev-venda-overlay ev-pag-overlay-ajustado"><section className="ev-operacao-dialog ev-pagamento-novo ev-pag-compacto" role="dialog" aria-modal="true" aria-label="Confirmando troca" style={{maxHeight:"94dvh",overflowY:"auto"}}>
       <header><h2>CONFIRMANDO TROCA</h2><button type="button" onClick={fecharPagamentoTroca} aria-label="Fechar">×</button></header>
       <div className="ev-pag-resumo"><span>{trocaPDVDiferenca>0?"DIFERENÇA A PAGAR":trocaPDVDiferenca<0?"DIFERENÇA A DEVOLVER":"TROCA SEM DIFERENÇA"}</span><strong>{dinheiro(Math.abs(trocaPDVDiferenca))}</strong></div>
       <div className="ev-troca-pagamento-origem"><span>Produto devolvido: <strong>{dinheiro(trocaPDVValorDevolvido)}</strong></span><span>Produtos novos: <strong>{dinheiro(total)}</strong></span></div>
@@ -2172,7 +2185,18 @@ export default function PDV() {
             </div>}
           </div>)}
         </div>
-</div><div className="ev-pag-financeiro"><h3>Resumo da troca</h3><div className="ev-pag-resumo ev-pag-valor-receber"><span>Diferença a receber</span><strong>{dinheiro(trocaAReceber/100)}</strong></div><div className="ev-pag-totais"><div><span>Total recebido</span><strong>{dinheiro(trocaRecebido/100)}</strong></div>{trocaRestante>0&&<div className="ev-pag-restante"><span>Restante</span><strong>{dinheiro(trocaRestante/100)}</strong></div>}{trocaTroco>0&&<div className="ev-pag-troco"><span>Troco</span><strong>{dinheiro(trocaTroco/100)}</strong></div>}</div></div></div>
+</div><div className="ev-pag-financeiro"><h3>Resumo da troca</h3>        <div className="ev-pag-desconto" style={{display:"grid",gap:10}}>
+          <div className="ev-pag-desconto-top"><strong>Desconto <small>(F6)</small></strong>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            <button type="button" disabled={operacaoEnviada} aria-pressed={descontoTipo==="valor"} onClick={()=>{setDescontoTipo("valor");setDescontoPagamento("");setErroPagamento("");}} style={{padding:"8px 14px",borderRadius:8,border:"1px solid #9eb7db",background:descontoTipo==="valor"?"#dbeafe":"white",color:"#102957",fontWeight:700}}>Valor (R$)</button>
+            <button type="button" disabled={operacaoEnviada} aria-pressed={descontoTipo==="percentual"} onClick={()=>{setDescontoTipo("percentual");setDescontoPagamento("");setErroPagamento("");}} style={{padding:"8px 14px",borderRadius:8,border:"1px solid #9eb7db",background:descontoTipo==="percentual"?"#dbeafe":"white",color:"#102957",fontWeight:700}}>Percentual (%)</button>
+          </div></div>
+          <label className="ev-pag-linha"><span>{descontoTipo==="valor"?"Em reais":"Em percentual"}</span><div className="ev-pag-entrada"><span>{descontoTipo==="valor"?"R$":"%"}</span><NumericInput decimalSeparator="," ref={el=>{pagamentoRefs.current.desconto=el;}} disabled={operacaoEnviada} inputMode="decimal" aria-label="Desconto" placeholder="0,00" value={descontoPagamento} onChange={e=>{if(!operacaoEnviada&&/^[\d.,]*$/.test(e.target.value)){setErroPagamento("");setDescontoPagamento(e.target.value);}}}/></div></label>
+          {trocaDescontoCentavos>0&&descontoTipo==="percentual"&&<small>Desconto: {dinheiroCentavos(trocaDescontoCentavos)}</small>}
+          {(trocaDescontoCentavos>trocaBrutoCentavos||(descontoTipo==="percentual"&&Number(descontoPagamento.replace(",","."))>100))&&<p role="alert" className="ev-pag-erro">O desconto não pode ultrapassar a diferença a pagar.</p>}
+        </div>
+<div className="ev-pag-resumo ev-pag-valor-receber"><span>Diferença a receber</span><strong>{dinheiro(trocaAReceber/100)}</strong></div><div className="ev-pag-totais"><div><span>Total recebido</span><strong>{dinheiro(trocaRecebido/100)}</strong></div>{trocaRestante>0&&<div className="ev-pag-restante"><span>Restante</span><strong>{dinheiro(trocaRestante/100)}</strong></div>}{trocaTroco>0&&<div className="ev-pag-troco"><span>Troco</span><strong>{dinheiro(trocaTroco/100)}</strong></div>}</div></div></div>
+        {!trocaDescontoValido&&<p className="ev-pag-erro" role="alert">Informe um desconto válido, limitado à diferença a pagar.</p>}
         {!trocaPagamentoValido&&<p className="ev-pag-erro" role="alert">Informe valores com até duas casas decimais.</p>}
         {trocaNaoDinheiro>trocaAReceber&&<p className="ev-pag-erro" role="alert">PIX e cartão não podem ultrapassar a diferença a pagar.</p>}
       </>:trocaPDVDiferenca<0?<>
@@ -2610,7 +2634,7 @@ export default function PDV() {
       @media(max-width:650px){.ev-pag-compacto .ev-pag-campos,.ev-pag-compacto .ev-pag-totais{grid-template-columns:1fr}}
 
 .ev-nova-lateral .ev-venda-busca{display:grid;gap:6px;flex-shrink:0}.ev-pesquisa-bloco{display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:4px;align-items:stretch}.ev-pesquisa-bloco>div{display:grid;gap:3px;min-width:0}.ev-pesquisa-bloco label{font-size:clamp(15px,1.5vw,22px);font-weight:900;color:#123c78;white-space:nowrap}.ev-pesquisa-bloco input{width:100%;min-width:0;height:48px;background:#dbe8fa;border:1px solid #83a9e0;border-radius:0;padding:5px 8px;font-size:22px;color:#123c78;font-weight:700}.ev-pesquisa-bloco input#ev-pdv-qtd{text-align:center}.ev-pesquisa-bloco button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:#dbe8fa;border:1px solid #83a9e0;color:#123c78;border-radius:0;padding:3px}.ev-pesquisa-bloco button svg{width:34px;height:34px}.ev-pesquisa-bloco button small{font-size:10px;font-weight:800}.ev-pesquisa-bloco button:disabled{opacity:.5}.ev-pesquisa-bloco.ev-pesquisa-qtd>div{gap:1px}.ev-pesquisa-bloco.ev-pesquisa-qtd label{font-size:12px;line-height:14px}.ev-pesquisa-bloco.ev-pesquisa-qtd input#ev-pdv-qtd{height:24px;font-size:15px;padding:0 5px;box-sizing:border-box}.ev-pesquisa-bloco.ev-pesquisa-qtd button{gap:0;padding:1px}.ev-pesquisa-bloco.ev-pesquisa-qtd button svg{width:17px;height:17px}.ev-pesquisa-bloco.ev-pesquisa-qtd button small{font-size:9px;line-height:10px}
-.ev-nova-grade{display:grid;grid-template-columns:clamp(270px,24vw,365px) minmax(0,1fr);flex:1;min-height:0;gap:4px;padding:4px}.ev-nova-lateral,.ev-nova-direita{display:flex;flex-direction:column;min-width:0;min-height:0;gap:5px}.ev-nova-lateral{border-right:1px solid #b8cbe4;padding-right:5px}.ev-nova-lateral .ev-venda-busca{min-height:0!important;position:relative}.ev-nova-lateral .ev-venda-input{height:42px}.ev-destaque{border:1px solid #b8cbe4;background:#edf3fc;padding:7px;display:grid;gap:5px}.ev-destaque>strong{color:#124e90;overflow-wrap:anywhere;font-size:16px}.ev-destaque-valores{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;gap:3px;font-size:11px}.ev-destaque-valores b{display:block;font-size:15px}.ev-logo-empresa{flex:1;min-height:30px;display:grid;place-items:center;overflow:hidden;text-align:center;color:#124e90}.ev-logo-empresa img{max-width:90%;max-height:100%;object-fit:contain;min-height:0}.ev-nova-lateral .ev-venda-logo{text-align:center;font-size:18px}.ev-contagem-lateral{display:grid;text-align:center;background:#edf3fc;padding:6px;gap:3px}.ev-lateral-acoes{padding:0;min-height:0}.ev-lateral-acoes .ev-venda-acoes{display:flex;flex-direction:row-reverse;width:100%;gap:4px}.ev-lateral-acoes button{min-width:0!important;flex:1;padding:5px!important}.ev-nova-direita .ev-venda-info{min-height:100px;flex-shrink:0}.ev-nova-direita .ev-venda-lancamentos{flex:1}.ev-nova-direita .ev-venda-totais{justify-content:flex-end}.ev-item-lixeira{cursor:pointer;color:#b42318!important;background:white;border:1px solid #e9b4b4;border-radius:5px;margin-left:8px;padding:2px 7px}.ev-nova-direita .ev-venda-footer{flex-shrink:0}.ev-nova-lateral .ev-pesquisa-ancora{position:relative;z-index:25}.ev-nova-lateral .ev-pdv-sugestoes{position:absolute;top:100%;left:0;right:0;z-index:30;max-height:min(270px,45vh);overflow-y:auto;box-shadow:0 8px 18px #0b245433;border-radius:0 0 8px 8px}.ev-nova-lateral .ev-pdv-sugestoes button.ativo,.ev-nova-lateral .ev-pdv-sugestoes button.ativo:hover{background:#10264c;color:white}.ev-nova-lateral .ev-pdv-sugestoes button.ativo strong{color:white}.ev-nova-grade button:disabled{cursor:not-allowed}.ev-nova-grade button:not(:disabled){cursor:pointer}@media(max-width:650px){.ev-nova-grade{grid-template-columns:1fr;overflow:auto}.ev-logo-empresa{min-height:65px}.ev-nova-direita .ev-venda-lancamentos{min-height:220px}}
+.ev-nova-grade{display:grid;grid-template-columns:clamp(270px,24vw,365px) minmax(0,1fr);flex:1;min-height:0;gap:4px;padding:4px}.ev-nova-lateral,.ev-nova-direita{display:flex;flex-direction:column;min-width:0;min-height:0;gap:5px}.ev-nova-lateral{border-right:1px solid #b8cbe4;padding-right:5px}.ev-nova-lateral .ev-venda-busca{min-height:0!important;position:relative}.ev-nova-lateral .ev-venda-input{height:42px}.ev-destaque{border:1px solid #b8cbe4;background:#edf3fc;padding:7px;display:grid;gap:5px}.ev-destaque>strong{color:#124e90;overflow-wrap:anywhere;font-size:16px}.ev-destaque-valores{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;gap:3px;font-size:11px}.ev-destaque-valores b{display:block;font-size:15px}.ev-logo-empresa{flex:1;min-height:30px;display:grid;place-items:center;overflow:hidden;text-align:center;color:#124e90}.ev-logo-empresa img{max-width:90%;max-height:100%;object-fit:contain;min-height:0}.ev-nova-lateral .ev-venda-logo{text-align:center;font-size:18px}.ev-contagem-lateral{display:grid;text-align:center;background:#edf3fc;padding:6px;gap:3px}.ev-lateral-acoes{padding:0;min-height:0}.ev-lateral-acoes .ev-venda-acoes{display:flex;flex-direction:row-reverse;width:100%;gap:4px}.ev-lateral-acoes button{min-width:0!important;flex:1;padding:5px!important}.ev-nova-direita .ev-venda-info{min-height:100px;flex-shrink:0}.ev-nova-direita .ev-venda-lancamentos{flex:1}.ev-nova-direita .ev-venda-totais{justify-content:flex-end}.ev-item-lixeira{cursor:pointer;color:#b42318!important;background:white;border:1px solid #e9b4b4;border-radius:5px;margin-left:8px;padding:2px 7px}.ev-nova-direita .ev-venda-footer{flex-shrink:0}.ev-nova-lateral .ev-pesquisa-ancora{position:relative;z-index:25}.ev-nova-lateral .ev-pdv-sugestoes{position:absolute;top:100%;left:0;right:0;z-index:30;max-height:min(270px,45vh);overflow-y:auto;box-shadow:0 8px 18px #0b245433;border-radius:0 0 8px 8px}.ev-nova-lateral .ev-pdv-sugestoes button{display:flex;flex-direction:row;justify-content:space-between;align-items:center;text-align:left;gap:8px;padding:8px;min-height:36px}.ev-nova-lateral .ev-pdv-sugestoes button span{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}.ev-nova-lateral .ev-pdv-sugestoes button strong{flex-shrink:0;white-space:nowrap}.ev-nova-lateral .ev-pdv-sugestoes button.ativo,.ev-nova-lateral .ev-pdv-sugestoes button.ativo:hover{background:#10264c;color:white}.ev-nova-lateral .ev-pdv-sugestoes button.ativo strong{color:white}.ev-nova-grade button:disabled{cursor:not-allowed}.ev-nova-grade button:not(:disabled){cursor:pointer}@media(max-width:650px){.ev-nova-grade{grid-template-columns:1fr;overflow:auto}.ev-logo-empresa{min-height:65px}.ev-nova-direita .ev-venda-lancamentos{min-height:220px}}
 
 .ev-venda-tela{min-height:0;height:100dvh;max-height:100dvh}.ev-nova-grade{overflow:hidden}.ev-nova-lateral .ev-venda-busca>strong:first-child{font-size:18px;display:block;margin:4px 0 8px}.ev-nova-lateral .ev-venda-input{height:58px}.ev-nova-lateral .ev-venda-input input{height:100%;font-size:18px}.ev-nova-direita .ev-venda-info fieldset{position:relative;padding:10px 12px;display:grid;gap:9px;min-height:112px}.ev-nova-direita .ev-venda-info legend{font-size:16px}.ev-nova-direita .ev-venda-identificacao{position:static;justify-content:flex-end;display:flex;gap:10px}.ev-nova-direita .ev-venda-dados{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ev-nova-direita .ev-venda-dados span{display:grid;gap:4px}.ev-venda-linha.selecionado{background:#112c54!important;color:white!important;box-shadow:inset 4px 0 #398cff}.ev-venda-linha.selecionado :is(strong,span,small,b){color:white!important}.ev-rodape-unificado{display:grid!important;grid-template-columns:repeat(2,minmax(0,clamp(120px,18vw,260px))) minmax(0,1fr) repeat(2,minmax(0,clamp(120px,18vw,260px)));gap:8px;padding:6px!important;flex:none;min-height:0!important}.ev-rodape-unificado .ev-venda-concluir{grid-column:4}.ev-rodape-unificado .ev-venda-cancelar{grid-column:5}@media(max-width:600px){.ev-rodape-unificado{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.ev-rodape-unificado .ev-venda-concluir,.ev-rodape-unificado .ev-venda-cancelar{grid-column:auto}}.ev-rodape-unificado button{width:100%!important;min-width:0!important;height:64px!important;margin:0!important;padding:4px!important;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border-radius:8px}.ev-rodape-unificado button span{font-size:22px}.ev-rodape-unificado button small{font-size:11px;text-align:center}.ev-nova-direita .ev-venda-lancamentos{min-height:0;overflow:hidden}.ev-nova-direita .ev-venda-itens{overflow:auto;min-height:0}.ev-nova-lateral .ev-logo-empresa{min-height:0}.ev-nova-direita .ev-venda-totais{flex-shrink:0}
 /* Faixa de item selecionado: preserva os controles e o rodapé existentes. */
