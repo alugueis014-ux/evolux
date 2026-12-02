@@ -3,7 +3,7 @@ import NumericInput from "../NumericInput";
 
 
 import { useEffect, useState } from "react";
-import { createClient } from "@supabase/supabase-js";
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 import VincularItensXml from "./VincularItensXml";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;

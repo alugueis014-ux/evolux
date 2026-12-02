@@ -1,4 +1,5 @@
 "use client";
+import {fetchGuia} from "@/lib/sessao-guia-client";
 import NumericInput from "../NumericInput";
 
 import { useCallback, useEffect, useState } from "react";
@@ -18,7 +19,7 @@ export default function FormasPagamentoModal({onClose}:{onClose:()=>void}) {
   const requisitar=useCallback(async(method:"GET"|"PATCH",body?:unknown)=>{
     const {data:{session}}=await supabase.auth.getSession();
     if(!session)throw new Error("Sessão expirada. Entre novamente.");
-    const res=await fetch("/api/formas-pagamento",{method,headers:{Authorization:`Bearer ${session.access_token}`,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,cache:"no-store"});
+    const res=await fetchGuia("/api/formas-pagamento",{method,headers:{Authorization:`Bearer ${session.access_token}`,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,cache:"no-store"});
     const json=await res.json();
     if(!res.ok)throw new Error(json.error||"Falha ao acessar formas de pagamento.");
     return json;

@@ -17,8 +17,13 @@ export function emitirSessaoFuncionario(empresaId:string,funcionarioId:string,us
  const payload=Buffer.from(JSON.stringify(identidade)).toString('base64url');
  return `${payload}.${assinatura(payload)}`;
 }
+export function cookieDaGuia(req:NextRequest){
+ const id=req.headers.get('x-evolux-guia');
+ return id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)?`${COOKIE_FUNCIONARIO}_${id}`:null;
+}
 export function lerSessaoFuncionario(req:NextRequest):Identidade|null{
- const token=req.cookies.get(COOKIE_FUNCIONARIO)?.value;
+ const nome=cookieDaGuia(req);
+ const token=nome?req.cookies.get(nome)?.value:null;
  if(!token)return null;
  const partes=token.split('.');if(partes.length!==2)return null;
  const [payload,assinaturaRecebida]=partes;
@@ -31,11 +36,13 @@ export function lerSessaoFuncionario(req:NextRequest):Identidade|null{
   return dados as Identidade;
  }catch{return null;}
 }
-export function definirCookieFuncionario(res:NextResponse,token:string){
- res.cookies.set(COOKIE_FUNCIONARIO,token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:DURACAO_SEGUNDOS});
+export function definirCookieFuncionario(req:NextRequest,res:NextResponse,token:string){
+ const nome=cookieDaGuia(req);if(!nome)throw Error("Guia inválida");
+ res.cookies.set(nome,token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:DURACAO_SEGUNDOS});
 }
-export function limparCookieFuncionario(res:NextResponse){
- res.cookies.set(COOKIE_FUNCIONARIO,'',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:0});
+export function limparCookieFuncionario(req:NextRequest,res:NextResponse){
+ const nome=cookieDaGuia(req);if(!nome)return;
+ res.cookies.set(nome,'',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:0});
 }
 // Esta função deve ser chamada pelas rotas financeiras, junto à autenticação Supabase.
 // A assinatura prova a origem do cookie; a consulta verifica funcionário ativo e vínculo à empresa.

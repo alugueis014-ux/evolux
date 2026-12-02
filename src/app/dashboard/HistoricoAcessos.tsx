@@ -1,11 +1,12 @@
 'use client';
+import {fetchGuia} from "@/lib/sessao-guia-client";
 import {useState,useEffect,useRef} from 'react';
 type Acesso={id:string;nome:string;papel:string;criado_em:string};
 const hoje=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'});
 export default function HistoricoAcessos({fechar,token}:{fechar:()=>void;token:()=>Promise<string>}){
  const [inicio,I]=useState(hoje),[fim,F]=useState(hoje),[usuario,U]=useState(''),[lista,L]=useState<Acesso[]>([]),[erro,E]=useState(''),[busy,B]=useState(false),[limite,M]=useState(false);
  const ativo=useRef(false),ocupado=useRef(false);
- async function buscar(){if(ocupado.current)return;if(!inicio||!fim||inicio>fim){E('Informe um intervalo válido.');return;}ocupado.current=true;B(true);E('');try{const r=await fetch('/api/relatorios?'+new URLSearchParams({tipo:'acessos',inicio,fim}),{headers:{Authorization:'Bearer '+await token()},cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error||'Falha na consulta');if(ativo.current){L(j.registros||[]);M(!!j.limitado);}}catch(e){if(ativo.current){L([]);E(e instanceof Error?e.message:'Falha na consulta');}}finally{ocupado.current=false;if(ativo.current)B(false);}}
+ async function buscar(){if(ocupado.current)return;if(!inicio||!fim||inicio>fim){E('Informe um intervalo válido.');return;}ocupado.current=true;B(true);E('');try{const r=await fetchGuia('/api/relatorios?'+new URLSearchParams({tipo:'acessos',inicio,fim}),{headers:{Authorization:'Bearer '+await token()},cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error||'Falha na consulta');if(ativo.current){L(j.registros||[]);M(!!j.limitado);}}catch(e){if(ativo.current){L([]);E(e instanceof Error?e.message:'Falha na consulta');}}finally{ocupado.current=false;if(ativo.current)B(false);}}
  useEffect(()=>{ativo.current=true;void buscar();return()=>{ativo.current=false;};},[]);
  useEffect(()=>{const fn=(e:KeyboardEvent)=>{if(e.key==='F3'){e.preventDefault();void buscar();}if(e.key==='Escape'){e.preventDefault();fechar();}};window.addEventListener('keydown',fn);return()=>window.removeEventListener('keydown',fn);});
  const campo={border:'1px solid #cbd5e1',borderRadius:5,padding:'6px 8px',width:'100%',minWidth:0,background:'#fff',color:'#112c54'};

@@ -1,12 +1,13 @@
 "use client";
+import {fetchGuia,novaSessaoGuia,limparSessaoGuia} from "@/lib/sessao-guia-client";
 import {useEffect,useState,type FormEvent} from 'react';
-import {createClient} from '@supabase/supabase-js';
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const db=url&&key?createClient(url,key):null;
 type Pessoa={id:string;nome:string;papel:string;ativo:boolean};
 export default function SelecionarUsuario(){
  const [nomeInicial,setNomeInicial]=useState(''),[pinInicial,setPinInicial]=useState(''),[usuarios,setUsuarios]=useState<Pessoa[]>([]),[empresaId,setEmpresaId]=useState(''),[id,setId]=useState(''),[pin,setPin]=useState(''),[erro,setErro]=useState(''),[busy,setBusy]=useState(false),[recuperar,setRecuperar]=useState(false),[codigo,setCodigo]=useState(''),[novoPin,setNovoPin]=useState(''),[confirmacao,setConfirmacao]=useState(''),[info,setInfo]=useState(''),[mostrarPin,setMostrarPin]=useState(false),[mostrarPinInicial,setMostrarPinInicial]=useState(false);
- async function request(path:string,body?:object){if(!db)throw Error('Supabase indisponível');const {data:{session}}=await db.auth.getSession();if(!session){window.location.replace('/');throw Error('Sessão expirada')};const r=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${session.access_token}`,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store'});const data=await r.json();if(!r.ok)throw Error(data.error||'Erro de acesso');return data;}
+ async function request(path:string,body?:object){if(!db)throw Error('Supabase indisponível');const {data:{session}}=await db.auth.getSession();if(!session){window.location.replace('/');throw Error('Sessão expirada')};const r=await fetchGuia(path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${session.access_token}`,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store'});const data=await r.json();if(!r.ok)throw Error(data.error||'Erro de acesso');return data;}
  useEffect(()=>{let active=true;(async()=>{try{const data=await request('/api/funcionarios');if(!active)return;setUsuarios(data.usuarios||[]);setEmpresaId(data.empresaId);setId(data.usuarios?.find((u:Pessoa)=>u.ativo)?.id||'')}catch(e){if(active)setErro(e instanceof Error?e.message:'Falha ao listar funcionários')}})();return()=>{active=false}},[]);
  async function ativarInicial(e:FormEvent){
   e.preventDefault();setBusy(true);setErro('');
@@ -19,7 +20,7 @@ export default function SelecionarUsuario(){
   }catch(e){setErro(e instanceof Error?e.message:'Não foi possível ativar o administrador');}
   finally{setBusy(false)}
  }
- async function entrar(e:FormEvent){e.preventDefault();setBusy(true);setErro('');try{const data=await request('/api/funcionarios/validar',{empresaId,id,pin});sessionStorage.setItem('evolux_funcionario_validado',id);sessionStorage.setItem('evolux_empresa_selecionada',empresaId);window.location.replace(data.papel==='vendedor'?'/pdv':'/dashboard')}catch(e){setErro(e instanceof Error?e.message:'Falha ao entrar')}finally{setBusy(false)}}
+ async function entrar(e:FormEvent){e.preventDefault();setBusy(true);setErro('');try{limparSessaoGuia();novaSessaoGuia();const data=await request('/api/funcionarios/validar',{empresaId,id,pin});sessionStorage.setItem('evolux_funcionario_validado',id);sessionStorage.setItem('evolux_empresa_selecionada',empresaId);window.location.replace(data.papel==='vendedor'?'/pdv':'/dashboard')}catch(e){setErro(e instanceof Error?e.message:'Falha ao entrar')}finally{setBusy(false)}}
  async function recuperacao(action:'solicitar'|'redefinir'){
   setBusy(true);setErro('');setInfo('');
   try{

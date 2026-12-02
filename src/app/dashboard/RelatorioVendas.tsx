@@ -1,4 +1,5 @@
 'use client';
+import {fetchGuia} from "@/lib/sessao-guia-client";
 import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
 import {useState,useEffect,useRef} from 'react';
 type R=Record<string,any>;
@@ -9,10 +10,10 @@ const campo={padding:5,border:'1px solid #cbd5e1',borderRadius:6,width:'100%',ba
 export default function RelatorioVendas({fechar,token}:{fechar:()=>void;token:()=>Promise<string>}){
  const [inicio,si]=useState(hoje().slice(0,8)+'01'),[fim,sf]=useState(hoje()),[modo,sm]=useState('vendas'),[det,sd]=useState('venda'),[dados,S]=useState<Dados|null>(null),[erro,E]=useState(''),[busy,B]=useState(false),[f,F]=useState<Record<string,string>>({}),[ord,O]=useState('data');
  const [cad,C]=useState<Dados>({});
- useEffect(()=>{let ativo=true;void (async()=>{try{const r=await fetch("/api/relatorios/vendas?cadastros=1",{headers:{Authorization:"Bearer "+await token()},cache:"no-store"});const j=await r.json();if(!r.ok)throw Error(j.error||"Falha nos filtros");if(ativo)C(j);}catch(e){if(ativo)E(e instanceof Error?e.message:"Falha nos filtros");}})();return()=>{ativo=false;};},[]);
+ useEffect(()=>{let ativo=true;void (async()=>{try{const r=await fetchGuia("/api/relatorios/vendas?cadastros=1",{headers:{Authorization:"Bearer "+await token()},cache:"no-store"});const j=await r.json();if(!r.ok)throw Error(j.error||"Falha nos filtros");if(ativo)C(j);}catch(e){if(ativo)E(e instanceof Error?e.message:"Falha nos filtros");}})();return()=>{ativo=false;};},[]);
  const janela=useRef<Window|null>(null);
  const [preview,Q]=useState(0);
- async function buscar(){if(busy)return;const w=window.open('','_blank');if(!w){E('Permita pop-ups para visualizar o relatório.');return;}janela.current=w;w.document.write('<p>Gerando relatório…</p>');w.document.close();B(true);E('');S(null);try{const r=await fetch('/api/relatorios/vendas?'+new URLSearchParams({inicio,fim}),{headers:{Authorization:'Bearer '+await token()},cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error||('HTTP '+r.status));S(j);Q(x=>x+1);}catch(e){const msg=e instanceof Error?e.message:'Falha na consulta';E(msg);if(!w.closed){w.document.body.textContent='Não foi possível gerar o relatório: '+msg;}}finally{B(false);}}
+ async function buscar(){if(busy)return;const w=window.open('','_blank');if(!w){E('Permita pop-ups para visualizar o relatório.');return;}janela.current=w;w.document.write('<p>Gerando relatório…</p>');w.document.close();B(true);E('');S(null);try{const r=await fetchGuia('/api/relatorios/vendas?'+new URLSearchParams({inicio,fim}),{headers:{Authorization:'Bearer '+await token()},cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error||('HTTP '+r.status));S(j);Q(x=>x+1);}catch(e){const msg=e instanceof Error?e.message:'Falha na consulta';E(msg);if(!w.closed){w.document.body.textContent='Não foi possível gerar o relatório: '+msg;}}finally{B(false);}}
  const [periodo,P]=useState('mes');
  function intervalo(p:string){P(p);if(p==='outro')return;const h=hoje();const dt=new Date(h+'T12:00:00Z');if(p==='semana'){dt.setUTCDate(dt.getUTCDate()-((dt.getUTCDay()+6)%7));si(dt.toISOString().slice(0,10));}else si(p==='ano'?h.slice(0,4)+'-01-01':h.slice(0,8)+'01');sf(h);S(null);}
  useEffect(()=>{const fn=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();fechar();}};window.addEventListener('keydown',fn);return()=>window.removeEventListener('keydown',fn);},[fechar]);

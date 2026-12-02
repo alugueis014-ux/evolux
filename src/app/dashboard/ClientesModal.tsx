@@ -1,6 +1,7 @@
 "use client";
+import {useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
 import {useCallback,useEffect,useMemo,useState} from "react";
-import {createClient} from "@supabase/supabase-js";
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY||process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -39,6 +40,7 @@ export default function ClientesModal({empresaId,onClose,iniciarNovo=false,onSav
   else setClientes((data||[]) as Cliente[]);
   setCarregando(false);
  },[empresaId]);
+  useAtualizacaoCadastros(db,empresaId,["clientes"],!formAberto&&!salvando,async()=>{if(!carregando)await carregar();});
  useEffect(()=>{void carregar();},[carregar]);
   useEffect(()=>{if(iniciarNovo){setEditando(null);setForm({...inicial});setFormErro("");setFormAberto(true);}},[iniciarNovo]);
   useEffect(()=>{

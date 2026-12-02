@@ -1,36 +1,23 @@
-import 'server-only';
-import {Suspense} from 'react';
-import {cookies} from 'next/headers';
-import {connection} from 'next/server';
-import {redirect} from 'next/navigation';
-import {NextRequest} from 'next/server';
-import {clients} from '@/lib/funcionarios-server';
-import {COOKIE_FUNCIONARIO,lerSessaoFuncionario,validarSessaoFuncionario} from '@/lib/sessao-funcionario';
-
-// O limite Suspense permite a leitura dinâmica de cookies com Cache Components
-// no Next.js 16 sem expor o conteúdo administrativo durante o carregamento.
-async function DashboardAutorizado({children}:{children:React.ReactNode}){
- // Validação da expiração da sessão depende da hora atual da requisição.
- await connection();
- const cookie=(await cookies()).get(COOKIE_FUNCIONARIO)?.value;
- if(!cookie)redirect('/selecionar-usuario');
- const req=new NextRequest('http://localhost/dashboard',{
-  headers:{cookie:`${COOKIE_FUNCIONARIO}=${encodeURIComponent(cookie)}`}
- });
- const sessao=lerSessaoFuncionario(req);
- if(!sessao)redirect('/selecionar-usuario');
- let autorizado=false;
- try{
-  const {admin}=clients();
-  const funcionario=await validarSessaoFuncionario(req,sessao.usuarioAuthId,admin);
-  autorizado=Boolean(funcionario&&funcionario.papel==='administrador');
- }catch{
-  autorizado=false;
- }
- if(!autorizado)redirect('/pdv');
- return <>{children}</>;
-}
-
+"use client";
+import {useEffect,useState} from 'react';
+import {supabase} from '@/lib/supabase';
+import {fetchGuia} from '@/lib/sessao-guia-client';
 export default function DashboardLayout({children}:{children:React.ReactNode}){
- return <Suspense fallback={<main style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'#f3f6fb',color:'#0b2454',fontFamily:'Arial,sans-serif'}}>Verificando acesso ao painel...</main>}><DashboardAutorizado>{children}</DashboardAutorizado></Suspense>;
+ const [ok,setOk]=useState(false);
+ const [erro,setErro]=useState("");
+ const [tentativa,setTentativa]=useState(0);
+ useEffect(()=>{let ativo=true;setErro("");void (async()=>{
+  try{
+   const {data:{session}}=await supabase.auth.getSession();
+   if(!session){window.location.replace('/');return;}
+   const r=await fetchGuia('/api/funcionarios/validar',{headers:{Authorization:`Bearer ${session.access_token}`},cache:'no-store'});
+   if(!ativo)return;
+   if(r.status===401||r.status===403){window.location.replace('/selecionar-usuario');return;}
+   if(!r.ok)throw new Error('Não foi possível verificar o acesso.');
+   const f=await r.json();if(!ativo)return;
+   if(f.papel!=='administrador'){window.location.replace('/pdv');return;}
+   setOk(true);
+  }catch(e){if(ativo)setErro(e instanceof Error?e.message:'Falha ao verificar acesso.');}
+ })();return()=>{ativo=false};},[tentativa]);
+ return ok?<>{children}</>:<main style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'#f3f6fb',color:'#0b2454'}}>{erro?<div role="alert">{erro} <button type="button" onClick={()=>setTentativa(n=>n+1)}>Tentar novamente</button></div>:"Verificando acesso ao painel..."}</main>;
 }

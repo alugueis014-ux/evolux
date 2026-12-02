@@ -1,9 +1,10 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {company} from '@/lib/funcionarios-server';
-import {definirCookieFuncionario,emitirSessaoFuncionario,limparCookieFuncionario} from '@/lib/sessao-funcionario';
+import {definirCookieFuncionario,emitirSessaoFuncionario,limparCookieFuncionario,cookieDaGuia,validarSessaoFuncionario} from '@/lib/sessao-funcionario';
 
 export async function POST(req:NextRequest){
  try{
+  if(!cookieDaGuia(req))return NextResponse.json({error:"Guia inválida"},{status:400});
   const c=await company(req);
   if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
   const body=await req.json();
@@ -23,14 +24,24 @@ export async function POST(req:NextRequest){
   const registro=await c.admin.from('evolux_historico_acessos').insert({empresa_id:empresaId,funcionario_id:id,nome:funcionario.nome,papel:funcionario.papel});
   if(registro.error)console.error('Falha na auditoria de acesso',registro.error.code);
   const response=NextResponse.json({ok:true,papel:funcionario.papel});
-  definirCookieFuncionario(response,token);
+  definirCookieFuncionario(req,response,token);
   return response;
  }catch{return NextResponse.json({error:'Falha de autenticação ou configuração da sessão'},{status:500});}
 }
 
 // A troca de funcionário deve chamar DELETE antes de retornar à seleção de usuário.
-export async function DELETE(){
+export async function DELETE(req:NextRequest){
  const response=NextResponse.json({ok:true});
- limparCookieFuncionario(response);
+ limparCookieFuncionario(req,response);
  return response;
+}
+
+export async function GET(req:NextRequest){
+ try{
+  const c=await company(req);
+  if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
+  const f=await validarSessaoFuncionario(req,c.user.id,c.admin);
+  if(!f)return NextResponse.json({error:'Selecione o funcionário novamente'},{status:401});
+  return NextResponse.json(f,{headers:{'Cache-Control':'no-store'}});
+ }catch{return NextResponse.json({error:'Falha ao validar sessão'},{status:500});}
 }

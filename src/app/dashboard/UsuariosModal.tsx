@@ -1,13 +1,14 @@
 "use client";
+import {fetchGuia} from "@/lib/sessao-guia-client";
 import {useEffect,useState,type FormEvent} from 'react';
-import {createClient} from '@supabase/supabase-js';
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const db=url&&key?createClient(url,key):null;
 type Pessoa={id:string;nome:string;papel:string;ativo:boolean};
 const field:React.CSSProperties={boxSizing:'border-box',width:'100%',padding:12,border:'1px solid #cbd5e1',borderRadius:9,marginTop:5};
 export default function UsuariosModal({empresaId,onClose}:{empresaId:string;onClose:()=>void}){
  const [usuarios,setUsuarios]=useState<Pessoa[]>([]),[nome,setNome]=useState(''),[pin,setPin]=useState(''),[papel,setPapel]=useState('vendedor'),[mostrar,setMostrar]=useState(false),[erro,setErro]=useState(''),[ok,setOk]=useState(''),[busy,setBusy]=useState(false);
- async function request(method:string,body?:object){if(!db)throw Error('Supabase indisponível');const {data:{session}}=await db.auth.getSession();if(!session)throw Error('Sessão expirada');const res=await fetch('/api/funcionarios'+(method==='GET'?`?empresaId=${encodeURIComponent(empresaId)}`:''),{method,headers:{Authorization:`Bearer ${session.access_token}`,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store'});const data=await res.json();if(!res.ok)throw Error(data.error||'Falha na operação');return data;}
+ async function request(method:string,body?:object){if(!db)throw Error('Supabase indisponível');const {data:{session}}=await db.auth.getSession();if(!session)throw Error('Sessão expirada');const res=await fetchGuia('/api/funcionarios'+(method==='GET'?`?empresaId=${encodeURIComponent(empresaId)}`:''),{method,headers:{Authorization:`Bearer ${session.access_token}`,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store'});const data=await res.json();if(!res.ok)throw Error(data.error||'Falha na operação');return data;}
  async function carregar(){try{setUsuarios((await request('GET')).usuarios)}catch(e){setErro(e instanceof Error?e.message:'Erro ao carregar')}}
  useEffect(()=>{void carregar()},[empresaId]);
  async function salvar(e:FormEvent){e.preventDefault();setErro('');setOk('');setBusy(true);try{await request('POST',{empresaId,nome,pin,papel});setNome('');setPin('');setOk('Funcionário cadastrado');await carregar()}catch(e){setErro(e instanceof Error?e.message:'Erro')}finally{setBusy(false)}}

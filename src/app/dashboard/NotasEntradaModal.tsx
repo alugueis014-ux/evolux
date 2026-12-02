@@ -2,7 +2,7 @@
 import NumericInput from "../NumericInput";
 
 import {useEffect,useState} from "react";
-import {createClient} from "@supabase/supabase-js";
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 import {temAteDuasCasas} from "@/lib/dinheiro";
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY||process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;

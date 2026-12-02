@@ -1,7 +1,8 @@
 "use client";
+import {useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@supabase/supabase-js";
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -36,6 +37,7 @@ export default function ProdutoFornecedores({ empresaId, produtoId }: { empresaI
     else { setFornecedores(f.data ?? []); setVariacoes(v.data ?? []); setVinculos(l.data ?? []); setErro(""); }
     setCarregando(false);
   }
+  useAtualizacaoCadastros(db,empresaId,["fornecedores"],!salvando,async()=>{if(!carregando)await carregar();});
   useEffect(() => { void carregar(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [empresaId,produtoId]);
   function limpar() { setEditando(null); setFornecedorId(""); setCodigo(""); setVariacaoId(""); }
   function editar(v: Vinculo) { setEditando(v.id); setFornecedorId(v.fornecedor_id); setCodigo(v.codigo_fornecedor); setVariacaoId(v.variacao_id ?? ""); setErro(""); setMensagem(""); }

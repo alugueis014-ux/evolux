@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
-import { createClient } from "@supabase/supabase-js";
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 import Link from "next/link";
 
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL;

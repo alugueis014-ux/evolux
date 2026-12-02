@@ -1,8 +1,9 @@
 "use client";
 
+import {fetchGuia} from "@/lib/sessao-guia-client";
 import { useEffect, useMemo, useState } from "react";
 import { excelLivro, imprimirLivro, type LinhaLivro } from "@/lib/exportar-livro-caixa";
-import { createClient } from "@supabase/supabase-js";
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 
 type Fechamento = { id:string; turno_numero:number; fechado_em:string; operador:string; dinheiro:number; pix:number; debito:number; credito:number; taxas:number; diferenca:number };
 const formas = ['dinheiro','pix','debito','credito'] as const;
@@ -32,7 +33,7 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) throw new Error("Sessão expirada. Faça login novamente.");
-        const res = await fetch(`/api/financeiro?mes=${encodeURIComponent(mes)}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
+        const res = await fetchGuia(`/api/financeiro?mes=${encodeURIComponent(mes)}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || "Não foi possível consultar o Livro-Caixa.");
         if (ativo) {setFechamentos(json.fechamentos || []);setEmpresa(json.empresa);setMesCarregado(mes);}

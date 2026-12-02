@@ -1,7 +1,8 @@
 "use client";
+import {useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { createClient } from "@supabase/supabase-js";
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -33,6 +34,7 @@ export default function FornecedoresModal({empresaId,onClose}:{empresaId:string;
     else {setErro("");setLista((data??[]) as Fornecedor[]);}
     setCarregando(false);
   },[empresaId]);
+  useAtualizacaoCadastros(supabase,empresaId,["fornecedores"],!formAberto&&!salvando,async()=>{if(!carregando)await carregar();});
   useEffect(()=>{void carregar();},[carregar]);
   useEffect(()=>{
     const tecla=(e:KeyboardEvent)=>{

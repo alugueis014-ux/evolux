@@ -1,4 +1,5 @@
 "use client";
+import {fetchGuia,limparSessaoGuia} from "@/lib/sessao-guia-client";
 import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
 import NumericInput from "../NumericInput";
 
@@ -8,9 +9,10 @@ import Link from "next/link";
 import RelatoriosConferencia from "./RelatoriosConferencia";
 import ClientesModal from "../dashboard/ClientesModal";
 import ProdutoCadastroRapido from "./ProdutoCadastroRapido";
-import { createClient } from "@supabase/supabase-js";
+import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 import {caixaIndividual} from "@/lib/caixa-individual-client";
 import {temAteDuasCasas} from "@/lib/dinheiro";
+import {observarCadastros,useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
 import {carregarProdutosAtivos} from "@/lib/produtos-client";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -305,7 +307,7 @@ export default function PDV() {
     const {data:{session}}=await supabase.auth.getSession();
     if(!session){setCancelamentoErro("Sessão expirada. Entre novamente.");return;}
     try{
-      const resposta=await fetch("/api/funcionarios",{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
+      const resposta=await fetchGuia("/api/funcionarios",{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
       const dados=await resposta.json();
       if(!resposta.ok)throw new Error(dados.error||"Falha ao listar administradores");
       const lista=(dados.usuarios||[]).filter((u:{papel:string;ativo:boolean})=>u.papel==="administrador"&&u.ativo);
@@ -564,7 +566,7 @@ export default function PDV() {
   async function apiRemota(body?:object,id?:string){
     if(!supabase)throw new Error("Conexão indisponível.");
     const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Sessão expirada.");
-    const r=await fetch("/api/autorizacoes-remotas"+(id?"?id="+encodeURIComponent(id):""),{method:body?"POST":"GET",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});
+    const r=await fetchGuia("/api/autorizacoes-remotas"+(id?"?id="+encodeURIComponent(id):""),{method:body?"POST":"GET",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});
     const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha na autorização.");return d;
   }
   const [financeiraAdmin,setFinanceiraAdmin]=useState("");
@@ -626,7 +628,7 @@ export default function PDV() {
     try{
       const {data:{session}}=await supabase.auth.getSession();
       if(!session)throw new Error("Sessão expirada.");
-      const resposta=await fetch("/api/funcionarios",{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
+      const resposta=await fetchGuia("/api/funcionarios",{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
       const dados=await resposta.json();
       if(!resposta.ok)throw new Error(dados.error||"Não foi possível consultar administradores.");
       const admins=(dados.usuarios||[]).filter((u:{papel:string;ativo:boolean})=>u.papel==="administrador"&&u.ativo);
@@ -640,13 +642,13 @@ export default function PDV() {
     try{
       if(pinAcao==="vender_sem_estoque"){
         const {data:{session}}=await supabase.auth.getSession();if(!session||!chaveVendaRef.current)throw new Error("Sessão ou venda indisponível.");
-        const r=await fetch("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"pin",administradorId:pinAdminId,pin:pinValor,referencia:chaveVendaRef.current,dados:{turno:turno?.id,itens:carrinho.map(l=>({id:l.produto.id,quantidade:l.quantidade,estoque:Number(l.produto.estoque_atual)}))}})});
+        const r=await fetchGuia("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"pin",administradorId:pinAdminId,pin:pinValor,referencia:chaveVendaRef.current,dados:{turno:turno?.id,itens:carrinho.map(l=>({id:l.produto.id,quantidade:l.quantidade,estoque:Number(l.produto.estoque_atual)}))}})});
         const d=await r.json();if(!r.ok||!d.id)throw new Error(d.error||"Autorização negada.");
         estoqueAutorizacao.current={id:d.id,referencia:chaveVendaRef.current};setErroPagamento("Autorização aprovada. Confirme o pagamento novamente.");
       }else if(pinAcao==="apagar"||pinAcao==="cancelar_lancamento"||pinAcao==="reduzir_quantidade"){
         const {data:{session}}=await supabase.auth.getSession();
         if(!session)throw new Error("Sessão expirada.");
-        const resposta=await fetch("/api/autorizacao-admin",{
+        const resposta=await fetchGuia("/api/autorizacao-admin",{
           method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
           body:JSON.stringify({empresaId,administradorId:pinAdminId,pin:pinValor,operacao:pinAcao==="cancelar_lancamento"?"cancelar_lancamento":"apagar_item",produtoId:pinAcao==="cancelar_lancamento"?"carrinho":pinItemId})
         });
@@ -789,7 +791,7 @@ export default function PDV() {
       const vendas=(data||[]) as Record<string,unknown>[];
       const {data:{session}}=await supabase.auth.getSession();
       let trocas:Record<string,unknown>[]=[],tp:Record<string,unknown>[]= [];
-      try{const tr=await fetch('/api/trocas/historico',{headers:{Authorization:`Bearer ${session?.access_token||''}`},cache:'no-store'});const td=await tr.json();if(!tr.ok)throw Error(td.error);
+      try{const tr=await fetchGuia('/api/trocas/historico',{headers:{Authorization:`Bearer ${session?.access_token||''}`},cache:'no-store'});const td=await tr.json();if(!tr.ok)throw Error(td.error);
       trocas=td.trocas.map((x:Record<string,unknown>)=>({...x,operacao:'troca',numero:String(x.id).slice(0,8),criada_em:x.concluido_em}));
       tp=td.trocas.flatMap((x:{id:string;pagamentos:Record<string,unknown>[]})=>x.pagamentos.map(p=>({...p,venda_id:x.id})));
       }catch(e){setHistoricoErro("Histórico de trocas indisponível: "+(e instanceof Error?e.message:"Erro de consulta")+". Totais parciais, somente vendas.");}
@@ -1061,9 +1063,6 @@ export default function PDV() {
     if(!l||!/^\d+$/.test(novaQtd)||!Number.isSafeInteger(n)||n<1||n>99999){setErroQtd("Informe uma quantidade inteira entre 1 e 99999.");return;}
     if(trocaPDVAtiva&&n>l.quantidade&&n>Number(l.produto.estoque_atual)){setErroQtd("Estoque insuficiente.");return;}
     const alvo={...edicaoQtd,nova:n};
-    if(n<l.quantidade&&perfilFuncionario!=="administrador"){
-      setReducaoQtd(alvo);setEdicaoQtd(null);await pedirAutorizacao("reduzir_quantidade",l.produto.id);return;
-    }
     try{aplicarQtd(alvo);}catch(e){setErroQtd(e instanceof Error?e.message:"Falha ao alterar quantidade.");}
   }
   const [itemSelecionado, setItemSelecionado] = useState<string|null>(null);
@@ -1074,21 +1073,18 @@ export default function PDV() {
     if(!supabase||!empresaId)return;
     const db=supabase;let ativo=true;let ocupado=false;
     async function sincronizar(){
-      if(!ativo||ocupado)return;
+      if(!ativo||ocupado||document.visibilityState!=="visible")return;
       ocupado=true;
       try{
         const q=await carregarProdutosAtivos(db,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");
         if(!ativo||q.error)return;
-        setProdutos((q.data||[]) as Produto[]);
+        setProdutos(anterior=>{const novos=(q.data||[]) as Produto[];return anterior.length===novos.length&&anterior.every((p,i)=>JSON.stringify(p)===JSON.stringify(novos[i]))?anterior:novos;});
       }catch{ /* Mantém a última consulta válida; próxima tentativa em 5 segundos. */ }
       finally{ocupado=false;}
     }
-    const foco=()=>{void sincronizar();};
-    const timer=window.setInterval(foco,5000);
-    window.addEventListener("focus",foco);
-    document.addEventListener("visibilitychange",foco);
+    const parar=observarCadastros(db,empresaId,["produtos"],sincronizar,5000);
     void sincronizar();
-    return()=>{ativo=false;window.clearInterval(timer);window.removeEventListener("focus",foco);document.removeEventListener("visibilitychange",foco);};
+    return()=>{ativo=false;parar();};
   },[empresaId]);
   useEffect(()=>{
     const mapa=new Map(produtos.map(p=>[p.id,p]));
@@ -1101,7 +1097,7 @@ export default function PDV() {
       return novo.some((l,i)=>l!==atual[i])?novo:atual;
     });
     setProdutoPendente(p=>p?atualizar(p):p);
-    setConsultaProdutosLista(atual=>atual.map(atualizar));
+    setConsultaProdutosLista(atual=>{const novos=atual.map(atualizar);return novos.every((p,i)=>p===atual[i])?atual:novos;});
   },[produtos]);
 
   const [quantidadePendente, setQuantidadePendente] = useState("1");
@@ -1136,6 +1132,11 @@ export default function PDV() {
     else setClientes((data||[]) as Record<string,unknown>[]);
     setCarregandoClientes(false);
   }
+  useAtualizacaoCadastros(supabase,empresaId,["clientes"],modalCliente,async()=>{
+    if(!supabase)return;
+    const {data,error}=await supabase.from("clientes").select("*").eq("empresa_id",empresaId).eq("ativo",true).order("id").limit(500).abortSignal(AbortSignal.timeout(15000));
+    if(!error)setClientes((data||[]) as Record<string,unknown>[]);
+  });
   async function atualizarBuscaRapida(){
     if(!supabase||!empresaId)return;
     const [p,c]=await Promise.all([
@@ -1363,12 +1364,13 @@ export default function PDV() {
       try{
         const {data:{session}}=await supabase.auth.getSession();
         if(!session)throw new Error("Sessão expirada");
-        const resposta=await fetch("/api/funcionarios",{
+        const resposta=await fetchGuia("/api/funcionarios/validar",{
           headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"
         });
+        if(resposta.status===401||resposta.status===403){window.location.replace("/selecionar-usuario");return;}
         if(!resposta.ok)throw new Error("Não foi possível identificar o funcionário.");
         const dados=await resposta.json();
-        const funcionario=(dados.usuarios||[]).find((f:{id:string;ativo:boolean;nome:string;papel:string})=>f.id===funcionarioId&&f.ativo);
+        const funcionario=dados.funcionarioId===funcionarioId?dados:null;
         if(!funcionario||String(dados.empresaId)!==empresaSelecionada){
           window.location.replace("/selecionar-usuario");return;
         }
@@ -1386,17 +1388,12 @@ export default function PDV() {
       if (erroVinculo || !vinculo?.length) { setErro("Não foi possível identificar a empresa do usuário."); setCarregando(false); return; }
       const id = vinculo[0].empresa_id;
       setEmpresaId(id);
-      const [consulta, dadosEmpresa] = await Promise.all([
-        carregarProdutosAtivos(supabase,id,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo"),
-        supabase.from("empresas").select("*").eq("id", id).single()
-      ]);
+      const dadosEmpresa = await supabase.from("empresas").select("*").eq("id", id).single();
       if (!ativo) return;
-      if (consulta.error) setErro("Não foi possível consultar os produtos: " + consulta.error.message);
-      else setProdutos((consulta.data || []) as Produto[]);
       if (dadosEmpresa.data) { setEmpresa(dadosEmpresa.data.nome_fantasia || dadosEmpresa.data.razao_social || "EVOLUX"); setDadosEmpresaCupom(dadosEmpresa.data as Record<string,unknown>); }
       setCarregando(false);
     }
-    void iniciar();
+    void iniciar().catch(e=>{if(ativo){setErro(e instanceof Error?e.message:"Falha ao abrir PDV.");setCarregando(false);}});
     return () => { ativo = false; };
   }, []);
 
@@ -1478,7 +1475,7 @@ export default function PDV() {
       let error: { message: string; code?: string; details: string; hint: string } | null = normal.error;
       if(autorizacao && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
         const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Sessão expirada.");
-        const r=await fetch("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao.id,args})});
+        const r=await fetchGuia("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao.id,args})});
         const d=await r.json();if(!r.ok){error={message:d.error||"Falha na venda autorizada",code:d.codigo,details:"",hint:""};}else {data=d.data;error=null;}
       }
       if(error){
@@ -1755,7 +1752,7 @@ export default function PDV() {
 
     <header className="ev-novo-topo">
       <div className="ev-novo-marca"><div className="ev-novo-simbolo">E</div><div><strong>EVOLU<span>X</span></strong><small>GESTÃO EMPRESARIAL • PDV</small></div></div>
-      <div className="ev-novo-turno"><button type="button" onClick={()=>{sessionStorage.removeItem('evolux_funcionario_validado');sessionStorage.removeItem('evolux_empresa_selecionada');window.location.assign('/selecionar-usuario')}} style={{background:"#fff",color:"#102c58",border:"1px solid #cbd9e9",borderRadius:9,padding:"9px 12px",fontWeight:700,cursor:"pointer"}}>Trocar usuário</button>{perfilFuncionario==="administrador"&&<button type="button" className="ev-novo-sair ev-novo-sair-topo" onClick={sairPDV} aria-label="Sair do PDV e voltar ao painel"><span aria-hidden="true">↪</span> Sair do PDV <kbd>Esc</kbd></button>}<span className="ev-novo-status"><i/> {turno ? "Caixa aberto" : "Caixa não iniciado"}</span><span>Terminal 01 • {turno ? `Turno ${String(turno.numero).padStart(2,"0")}` : "Sem turno"} • {operador}</span><strong>{hora || "--:--:--"}</strong></div>
+      <div className="ev-novo-turno"><button type="button" onClick={()=>{void fetchGuia('/api/funcionarios/validar',{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('Falha ao encerrar sessão');limparSessaoGuia();window.location.assign('/selecionar-usuario')}).catch(()=>alert('Não foi possível trocar o usuário. Tente novamente.'))}} style={{background:"#fff",color:"#102c58",border:"1px solid #cbd9e9",borderRadius:9,padding:"9px 12px",fontWeight:700,cursor:"pointer"}}>Trocar usuário</button>{perfilFuncionario==="administrador"&&<button type="button" className="ev-novo-sair ev-novo-sair-topo" onClick={sairPDV} aria-label="Sair do PDV e voltar ao painel"><span aria-hidden="true">↪</span> Sair do PDV <kbd>Esc</kbd></button>}<span className="ev-novo-status"><i/> {turno ? "Caixa aberto" : "Caixa não iniciado"}</span><span>Terminal 01 • {turno ? `Turno ${String(turno.numero).padStart(2,"0")}` : "Sem turno"} • {operador}</span><strong>{hora || "--:--:--"}</strong></div>
     </header>
     <div className="ev-novo-conteudo ev-m2-conteudo">
       <section className="ev-m2-hero" aria-label="Resumo do caixa">
