@@ -3,7 +3,7 @@ import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 import {NextRequest,NextResponse} from 'next/server';
 
 export const COOKIE_FUNCIONARIO='evolux_funcionario_sessao';
-const DURACAO_SEGUNDOS=8*60*60;
+const DURACAO_SEGUNDOS=24*60*60;
 type Identidade={empresaId:string;funcionarioId:string;usuarioAuthId:string;exp:number};
 
 function segredo(){

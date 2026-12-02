@@ -77,6 +77,16 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    const {data,error}=await admin.rpc('evolux_confirmar_estorno_individual',{p_cancelamento_id:id,p_empresa_id:f.empresaId,p_funcionario_id:f.funcionarioId,p_usuario_auth_id:c.user.id,p_observacao:obs});
    if(error)return fail(error.message);return NextResponse.json(data,{headers});
   }
+  if(action==='reabrir'){
+   if(f.papel!=='administrador')return fail('Acesso restrito à administração',403);
+   const id=String(body.turno_id||''),motivo=String(body.motivo||'').trim(),pin=String(body.pin||'');
+   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||motivo.length<5||motivo.length>1000||pin.length<3||pin.length>64)return fail('PIN ou justificativa inválidos');
+   const v=await admin.rpc('evolux_verificar_pin_funcionario',{p_empresa:f.empresaId,p_funcionario:f.funcionarioId,p_pin:pin});
+   const validado=Array.isArray(v.data)?v.data[0]:null;
+   if(v.error||!validado?.autorizado||validado.perfil!=='administrador')return fail('PIN administrativo inválido',403);
+   const r=await admin.rpc('evolux_reabrir_caixa_individual',{p_turno_id:id,p_empresa_id:f.empresaId,p_funcionario_id:f.funcionarioId,p_usuario_auth_id:c.user.id,p_motivo:motivo});
+   if(r.error)return fail(r.error.message);return NextResponse.json(r.data,{headers});
+  }
   if(action==='abrir'){
    const valor=Number(body.saldo_inicial);
    if(!Number.isFinite(valor)||valor<0||!temAteDuasCasas(valor))return fail('Saldo inicial inválido');
@@ -143,7 +153,7 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    // Nao depende de SELECT/RLS no cliente authenticated.
    const {data:fechamento,error:ef}=await admin.from('caixa_fechamentos')
     .select('id,saldo_esperado,saldo_informado').eq('empresa_id',f.empresaId)
-    .eq('caixa_turno_id',turno.id).maybeSingle();
+    .eq('caixa_turno_id',turno.id).is('reaberto_em',null).maybeSingle();
    if(ef)return fail(ef.message,500);
    if(!fechamento)return fail('Registro de fechamento não encontrado',404);
    const {data:contagem,error:ec}=await admin.from('evolux_caixa_revisoes')

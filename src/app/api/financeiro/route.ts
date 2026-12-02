@@ -19,7 +19,7 @@ export async function GET(req:NextRequest){
  const fechamentos=[];
  for(const t of turnos){
  const rev=await c.admin.from('evolux_caixa_revisoes').select('id').eq('empresa_id',f.empresaId).eq('caixa_turno_id',t.id).eq('status','aprovado').limit(1).maybeSingle();if(rev.error)throw rev.error;if(!rev.data)continue;
- const fechamento=await c.admin.from('caixa_fechamentos').select('id,diferenca').eq('empresa_id',f.empresaId).eq('caixa_turno_id',t.id).single();if(fechamento.error)throw fechamento.error;
+ const fechamento=await c.admin.from('caixa_fechamentos').select('id,diferenca').eq('empresa_id',f.empresaId).eq('caixa_turno_id',t.id).is('reaberto_em',null).single();if(fechamento.error)throw fechamento.error;
  const nome=await c.admin.from('evolux_funcionarios').select('nome').eq('empresa_id',f.empresaId).eq('id',t.funcionario_id).maybeSingle();if(nome.error)throw nome.error;
  const valores={dinheiro:0,pix:0,debito:0,credito:0,taxas:0};
  const vendas=[];for(let o=0;;o+=200){const r=await c.admin.from('vendas').select('id,total,troco').eq('empresa_id',f.empresaId).eq('caixa_turno_id',t.id).eq('situacao','concluida').order('id').range(o,o+199);if(r.error)throw r.error;vendas.push(...r.data);if(r.data.length<200)break;}

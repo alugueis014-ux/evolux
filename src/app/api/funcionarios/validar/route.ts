@@ -42,6 +42,8 @@ export async function GET(req:NextRequest){
   if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
   const f=await validarSessaoFuncionario(req,c.user.id,c.admin);
   if(!f)return NextResponse.json({error:'Selecione o funcionário novamente'},{status:401});
-  return NextResponse.json(f,{headers:{'Cache-Control':'no-store'}});
+  const response=NextResponse.json(f,{headers:{'Cache-Control':'no-store'}});
+  definirCookieFuncionario(req,response,emitirSessaoFuncionario(f.empresaId,f.funcionarioId,c.user.id));
+  return response;
  }catch{return NextResponse.json({error:'Falha ao validar sessão'},{status:500});}
 }

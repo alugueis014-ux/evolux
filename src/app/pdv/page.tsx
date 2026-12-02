@@ -30,6 +30,7 @@ export default function PDV() {
   // Bloqueio preventivo da interface; os gatilhos financeiros no banco permanecem obrigatórios.
   const [caixaEmConferencia,setCaixaEmConferencia]=useState(false);
   const [verificandoConferencia,setVerificandoConferencia]=useState(false);
+  const [avisoLiberacao,setAvisoLiberacao]=useState("");
   const avisoConferencia="Caixa em conferência — aguarde a decisão do supervisor. Não é permitido vender ou movimentar este turno.";
   async function verificarConferencia(turnoId:string):Promise<boolean>{
     if(!supabase)throw new Error("Conexão indisponível para verificar o caixa.");
@@ -46,6 +47,9 @@ export default function PDV() {
     let ativo=true;
     let consultando=false;
     let ultimoStatus="";
+    let ultimoEvento="";
+    let avisoTimer:number|undefined;
+    setAvisoLiberacao("");
     setVerificandoConferencia(true);
     async function atualizarSituacao(){
       if(!ativo||consultando||!supabase)return;
@@ -68,12 +72,22 @@ export default function PDV() {
         if(status==="pendente")setFechamentoStatus("Contagem já enviada. Aguarde a decisão do supervisor.");
         else if(status==="devolvido"){
           setFechamentoStatus("");
-          if(ultimoStatus!==status){
+          const evento=JSON.stringify([turnoId,data?.tentativa,data?.decidido_em,data?.parecer]);
+          if(ultimoEvento!==evento){
+            ultimoEvento=evento;
+            let visto=false;
+            try{visto=sessionStorage.getItem("evolux:liberacao:"+turnoId)===evento;sessionStorage.setItem("evolux:liberacao:"+turnoId,evento);}catch{}
+            if(!visto||ultimoStatus==="pendente"){
             setFechamentoAberto(false);
             setFechamentoValores({dinheiro:"",pix:"",cartao:""});
             setFechamentoObservacao("");
-            setErroCaixa("Conferência recusada pelo administrador. Caixa liberado para novas vendas.");
+            setErroCaixa("");
+            const reaberto=String(data?.parecer||"").startsWith("Caixa reaberto: ");
+            setAvisoLiberacao(reaberto?"Caixa reaberto pelo administrador. Novas vendas liberadas.":"Conferência recusada pelo administrador. Caixa liberado para novas vendas.");
+            window.clearTimeout(avisoTimer);
+            avisoTimer=window.setTimeout(()=>setAvisoLiberacao(""),5000);
             setFechamentoErro("");
+            }
           }
         }
         ultimoStatus=status;
@@ -86,7 +100,7 @@ export default function PDV() {
     }
     void atualizarSituacao();
     const timer=window.setInterval(()=>void atualizarSituacao(),5000);
-    return ()=>{ativo=false;window.clearInterval(timer);};
+    return ()=>{ativo=false;window.clearInterval(timer);window.clearTimeout(avisoTimer);};
   },[turno?.id]);
 
   const [abertura, setAbertura] = useState<"pergunta"|"formulario"|null>(null);
@@ -618,7 +632,7 @@ export default function PDV() {
           if(JSON.stringify(dadosRemotosRef.current())!==JSON.stringify(remota.dados)){await apiRemota({acao:"cancelar",id:remota.id});if(ativo){setRemota(null);setPinErro("O lançamento mudou. Solicite novamente.");}return;}
           await apiRemota({acao:"consumir",...remota});if(!ativo)return;
           if(JSON.stringify(dadosRemotosRef.current())!==JSON.stringify(remota.dados)){setRemota(null);setPinErro("O lançamento mudou. Solicite novamente.");return;}
-          if(remota.operacao==="apagar_item"){setCarrinho(a=>a.filter(l=>l.produto.id!==remota.referencia));setItemSelecionado(null);}else{await cancelarControle();setCarrinho([]);setBusca("");setItemSelecionado(null);setProdutoPendente(null);setTelaVenda(false);}
+          if(remota.operacao==="apagar_item"){setCarrinho(a=>a.filter(l=>l.produto.id!==remota.referencia));setItemSelecionado(null);}else{await cancelarControle();limparPagamentoVenda();setCarrinho([]);setBusca("");setItemSelecionado(null);setProdutoPendente(null);setTelaVenda(false);}
           setRemota(null);setPinAcao(null);setPinValor("");setPinErro("");
         }else if(status!=="pendente"){setRemota(null);setPinErro("Solicitação "+(status||"indisponível")+". Tente novamente.");}
       }catch(e){if(ativo)setPinErro(e instanceof Error?e.message:"Falha na consulta.");}finally{ocupado=false;}}
@@ -665,7 +679,7 @@ export default function PDV() {
           setItemSelecionado(null);
         }else{
           await cancelarControle();
-          setCarrinho([]);setBusca("");setItemSelecionado(null);setProdutoPendente(null);setTelaVenda(false);
+          limparPagamentoVenda();setCarrinho([]);setBusca("");setItemSelecionado(null);setProdutoPendente(null);setTelaVenda(false);
         }
       }else{
         // Primeira etapa: validar PIN, sem alterar pagamentos.
@@ -1195,7 +1209,7 @@ export default function PDV() {
       }catch(e){setErroCaixa(e instanceof Error?e.message:"Não foi possível verificar o turno.");return;}
       if(reservaOcupada.current)return;
       reservaOcupada.current=true;setProcessandoCaixa(true);
-      try{await reservarControle(data.id);setTelaVenda(true);}catch(e){setErroCaixa(e instanceof Error?e.message:"Falha ao reservar controle.");}finally{reservaOcupada.current=false;setProcessandoCaixa(false);}
+      try{await reservarControle(data.id);limparPagamentoVenda();setTelaVenda(true);}catch(e){setErroCaixa(e instanceof Error?e.message:"Falha ao reservar controle.");}finally{reservaOcupada.current=false;setProcessandoCaixa(false);}
     }
     else { setTurno(null); setAbertura("pergunta"); }
   }
@@ -1212,7 +1226,7 @@ export default function PDV() {
     catch(e){setErroCaixa(e instanceof Error?e.message:"Falha ao abrir o caixa");setProcessandoCaixa(false);return;}
     setTurno(data);setAbertura(null);
     reservaOcupada.current=true;
-    try{await reservarControle(data.id);setTelaVenda(true);}catch(e){setErroCaixa(e instanceof Error?e.message:"Falha ao reservar controle.");}finally{reservaOcupada.current=false;setProcessandoCaixa(false);}
+    try{await reservarControle(data.id);limparPagamentoVenda();setTelaVenda(true);}catch(e){setErroCaixa(e instanceof Error?e.message:"Falha ao reservar controle.");}finally{reservaOcupada.current=false;setProcessandoCaixa(false);}
   }
 
   useEffect(() => {
@@ -1447,11 +1461,12 @@ export default function PDV() {
     setConfigurandoCartao(null);
   }
   function focarPagamento(campo:string){window.requestAnimationFrame(()=>pagamentoRefs.current[campo]?.focus());}
-  function limparPagamentoTroca(){setDescontoPagamento("");setDescontoTipo("valor");setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setTrocaErroPagamento("");setErroPagamento("");}
+  function limparPagamentoVenda(){setDescontoPagamento("");setDescontoTipo("valor");setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setCartaoModalidade("debito");setCartaoBandeira("visa");setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setErroPagamento("");}
+  function limparPagamentoTroca(){limparPagamentoVenda();setTrocaErroPagamento("");}
   function abrirPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(true);}
   function fecharPagamentoTroca(){if(trocaPDVLock.current||trocaPDVChave.current)return;limparPagamentoTroca();setTrocaPDVFinalizar(false);}
-  function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}setErroPagamento("");setModalOperacao("pagamento");}
-  function fecharPagamento(){if(finalizandoRef.current || operacaoEnviada)return;setConfigurandoCartao(null);setModalOperacao(null);}
+  function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}if(!operacaoEnviada&&!finalizandoRef.current&&modalOperacao!=="pagamento")limparPagamentoVenda();setModalOperacao("pagamento");}
+  function fecharPagamento(){if(finalizandoRef.current || operacaoEnviada)return;limparPagamentoVenda();setModalOperacao(null);}
   async function confirmarPagamento(){
     if(pinAcao || finalizandoRef.current || configurandoCartao || vendaConfirmada || !pagamentoValido || !supabase || !empresaId || !turno)return;
     try{if(await verificarConferencia(turno.id)){setErroPagamento(avisoConferencia);return;}}catch(e){setErroPagamento(e instanceof Error?e.message:"Não foi possível verificar o turno.");return;}
@@ -1605,7 +1620,7 @@ export default function PDV() {
       if(!window.confirm("Cancelar o lançamento atual? Nenhuma venda será registrada."))return;
     }
     try{await cancelarControle();}catch(e){setErro(e instanceof Error?e.message:"Falha ao cancelar controle.");return;}
-    setCarrinho([]);setBusca("");setItemSelecionado(null);setProdutoPendente(null);setTelaVenda(false);
+    limparPagamentoVenda();setCarrinho([]);setBusca("");setItemSelecionado(null);setProdutoPendente(null);setTelaVenda(false);
   }
   async function removerSelecionado(id = itemSelecionado){
     if(operacaoEnviada||pinAcao||pinProcessando)return;
@@ -1768,6 +1783,7 @@ export default function PDV() {
         </div>
       </section>
       
+      {turno&&avisoLiberacao&&<p role="status" style={{padding:"10px 16px",borderRadius:10,background:"#e5f6eb",color:"#087443",fontWeight:600,margin:"8px 0"}}>{avisoLiberacao}</p>}
       {turno&&(caixaEmConferencia||verificandoConferencia)&&<p role="alert" style={{padding:"15px 20px",borderRadius:12,background:"#fff0f0",color:"#a31d1d",fontWeight:700,margin:"16px 0"}}>{verificandoConferencia?"Verificando a situação do caixa. Aguarde...":avisoConferencia}</p>}
       <section className="ev-m2-top-actions" aria-label="Operações principais">
           <button type="button" className="ev-novo-iniciar ev-m2-action" disabled={processandoCaixa||!!abertura||caixaEmConferencia||verificandoConferencia} onClick={()=>void iniciarVenda()}><span className="ev-novo-carrinho ev-m2-action-icon" aria-hidden="true">🛒</span><span className="ev-m2-action-copy"><strong>INICIAR VENDA</strong><small>Comece um atendimento no caixa</small></span><kbd>F2</kbd></button>
