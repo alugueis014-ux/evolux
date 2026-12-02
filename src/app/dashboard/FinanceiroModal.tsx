@@ -13,11 +13,14 @@ const total = (r:Record<typeof formas[number],number>)=>formas.reduce((a,k)=>a+M
 const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL && (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
   ? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!) : null;
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const somaDif=(rows:Fechamento[])=>rows.reduce((a,r)=>a+Math.round(Number(r.diferenca)*100),0)/100;
+const dif=(n:number)=><span style={{color:n>0?"#078443":n<0?"#D32232":"#64748B",background:"#fff",borderRadius:4,padding:"2px 4px",fontWeight:700}}>{n>0?"+ ":n<0?"− ":""}{brl(Math.abs(n))}</span>;
 const numero = (n: unknown) => Number(n) || 0;
 const diaLocal = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 
 export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
   const [mes, setMes] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).format(new Date()));
+  const [despesas,setDespesas]=useState<{id:string;descricao:string;pago_em:string;valor_pago:number}[]>([]);
   const [fechamentos, setFechamentos] = useState<Fechamento[]>([]);
   const [carregando, setCarregando] = useState(false);
   const [empresa,setEmpresa]=useState<{razao_social:string;nome_fantasia:string;documento:string}|null>(null);
@@ -36,8 +39,8 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
         const res = await fetchGuia(`/api/financeiro?mes=${encodeURIComponent(mes)}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || "Não foi possível consultar o Livro-Caixa.");
-        if (ativo) {setFechamentos(json.fechamentos || []);setEmpresa(json.empresa);setMesCarregado(mes);}
-      } catch (e) { if (ativo) { setFechamentos([]); setErro(e instanceof Error ? e.message : "Falha na consulta."); } }
+        if (ativo) {setFechamentos(json.fechamentos || []);setDespesas(json.despesas||[]);setEmpresa(json.empresa);setMesCarregado(mes);}
+      } catch (e) { if (ativo) { setFechamentos([]);setDespesas([]); setErro(e instanceof Error ? e.message : "Falha na consulta."); } }
       finally { if (ativo) setCarregando(false); }
     }
     void carregar(); return () => { ativo = false; };
@@ -49,15 +52,17 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
   const linhas = useMemo(() => {
     const mapa = new Map<string,Fechamento[]>();
     for(const f of fechamentos){const dia=diaLocal(f.fechado_em);mapa.set(dia,[...(mapa.get(dia)||[]),f]);}
-    return [...mapa].sort(([a],[b])=>a.localeCompare(b)).map(([dia,turnos])=>({dia,turnos:turnos.sort((a,b)=>a.turno_numero-b.turno_numero),valores:soma(turnos)}));
+    return [...mapa].sort(([a],[b])=>b.localeCompare(a)).map(([dia,turnos])=>({dia,turnos:turnos.sort((a,b)=>a.turno_numero-b.turno_numero),valores:soma(turnos)}));
   },[fechamentos]);
   const totais=soma(fechamentos);
+  const despesasTotal=despesas.reduce((a,d)=>a+Math.round(Number(d.valor_pago)*100),0)/100;
   const exportar=(tipo:'excel'|'pdf'|'imprimir')=>{setErroExportacao("");try{
     if(!empresa||mesCarregado!==mes||erro||carregando)return;
     const [ano,m]=mes.split('-').map(Number);const ultimo=new Date(Date.UTC(ano,m,0)).getUTCDate();
-    const linhasExport:LinhaLivro[]=[{tipo:'cabecalho',celulas:['LIVRO DE CAIXA']},{tipo:'cabecalho',celulas:[empresa.nome_fantasia||empresa.razao_social]},{tipo:'cabecalho',celulas:[`Razão social: ${empresa.razao_social} | CPF/CNPJ: ${empresa.documento||'Não informado'}`]},{tipo:'cabecalho',celulas:[`Período: 01/${mes.slice(5)}/${ano} a ${ultimo}/${mes.slice(5)}/${ano} | Emissão: ${new Date().toLocaleString('pt-BR')}`]},{tipo:'cabecalho',celulas:['Turno','Operador',...rotulos,'Total líquido']}];
-    for(const d of linhas){linhasExport.push({tipo:'dia',celulas:[d.dia.split('-').reverse().join('/')]});for(const t of d.turnos)linhasExport.push({tipo:'turno',celulas:[`Turno ${t.turno_numero}`,t.operador,...formas.map(k=>t[k]),total(t)]});linhasExport.push({tipo:'total',celulas:['TOTAL DO DIA','',...formas.map(k=>d.valores[k]),total(d.valores)]});}
-    linhasExport.push({tipo:'total',celulas:['TOTAL GERAL DO MÊS','',...formas.map(k=>totais[k]),total(totais)]},{tipo:'cabecalho',celulas:['Fechamentos aprovados. Cartões líquidos de taxas; valores não representam necessariamente depósitos bancários. Despesas não integradas.']});
+    const linhasExport:LinhaLivro[]=[{tipo:'cabecalho',celulas:['LIVRO DE CAIXA']},{tipo:'cabecalho',celulas:[empresa.nome_fantasia||empresa.razao_social]},{tipo:'cabecalho',celulas:[`Razão social: ${empresa.razao_social} | CPF/CNPJ: ${empresa.documento||'Não informado'}`]},{tipo:'cabecalho',celulas:[`Período: 01/${mes.slice(5)}/${ano} a ${ultimo}/${mes.slice(5)}/${ano} | Emissão: ${new Date().toLocaleString('pt-BR')}`]},{tipo:'cabecalho',celulas:['Turno','Operador',...rotulos,'Total líquido','Sobra/Falta (dinheiro)']}];
+    for(const d of linhas){linhasExport.push({tipo:'dia',celulas:[d.dia.split('-').reverse().join('/')]});for(const t of d.turnos)linhasExport.push({tipo:'turno',celulas:[`Turno ${t.turno_numero}`,t.operador,...formas.map(k=>t[k]),total(t),Number(t.diferenca)]});linhasExport.push({tipo:'total',celulas:['TOTAL DO DIA','',...formas.map(k=>d.valores[k]),total(d.valores),somaDif(d.turnos)]});}
+    linhasExport.push({tipo:'total',celulas:['TOTAL GERAL DO MÊS','',...formas.map(k=>totais[k]),total(totais),somaDif(fechamentos)]},{tipo:'cabecalho',celulas:['Fechamentos aprovados. Cartões líquidos de taxas; valores não representam necessariamente depósitos bancários. Contas pagas registradas abaixo.']});
+    linhasExport.push({tipo:'cabecalho',celulas:['CONTAS PAGAS NO MÊS']},...despesas.map(d=>({tipo:'cabecalho' as const,celulas:[d.pago_em,d.descricao,brl(Number(d.valor_pago))]})),{tipo:'cabecalho',celulas:['Total de contas pagas',brl(despesasTotal)]},{tipo:'cabecalho',celulas:['Diferença gerencial parcial',brl(total(totais)-despesasTotal)]});
     if(tipo==='excel')excelLivro(linhasExport,mes);else imprimirLivro(linhasExport,mes,tipo==='pdf');
   }catch(e){setErroExportacao(e instanceof Error?e.message:'Falha ao exportar.');}};
   const bloqueado=!!erro||carregando||!empresa||mesCarregado!==mes;
@@ -68,13 +73,14 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
 
       <div className="ev-fin-controls"><label>Mês de referência <input type="month" value={mes} onChange={e => setMes(e.target.value)} /></label><div className="ev-fin-export"><button disabled={bloqueado} onClick={()=>exportar('imprimir')}>Imprimir</button><button disabled={bloqueado} onClick={()=>exportar('pdf')}>Exportar PDF</button><button disabled={bloqueado} onClick={()=>exportar('excel')}>Exportar Excel</button></div></div>
       {!erro&&!carregando&&<div className="ev-fin-summary">{formas.map((k,i)=><div key={k}><small>{rotulos[i]}</small><strong>{brl(totais[k])}</strong></div>)}</div>}
-      <p className="ev-fin-note">Recebimentos líquidos por data de fechamento aprovado, incluindo trocas. Cartões com taxas históricas descontadas; não representam necessariamente depósitos bancários. Despesas e resultado após despesas ainda não integrados.</p>
+      <p className="ev-fin-note">Sobra/Falta refere-se ao dinheiro contado na gaveta. Recebimentos líquidos por data de fechamento aprovado, incluindo trocas. Cartões com taxas históricas descontadas; não representam necessariamente depósitos bancários. Contas pagas são consideradas pela data de pagamento; a diferença é gerencial, não saldo bancário nem lucro contábil.</p>
       {erroExportacao&&<div className="ev-fin-error" role="alert">{erroExportacao}</div>}
       {erro&&<div className="ev-fin-error" role="alert">{erro}</div>}
-      <div className="ev-fin-table"><table><thead><tr><th>Dia / Turno</th><th>Operador</th>{rotulos.map(r=><th key={r}>{r}</th>)}<th>Total líquido</th><th>Ações</th></tr></thead><tbody>
-      {carregando?<tr><td colSpan={8}>Consultando fechamentos...</td></tr>:erro?<tr><td colSpan={8}>Totais indisponíveis.</td></tr>:!linhas.length?<tr><td colSpan={8}>Nenhum fechamento aprovado.</td></tr>:linhas.map(x=><Grupo key={x.dia} dia={x.dia} turnos={x.turnos} valores={x.valores} ver={()=>setDetalhe(x.dia)}/>)}
-      {!erro&&!carregando&&linhas.length>0&&<tr className="ev-fin-total-mes"><td colSpan={2}>TOTAL GERAL DO MÊS</td>{formas.map(k=><td key={k}>{brl(totais[k])}</td>)}<td>{brl(total(totais))}</td><td/></tr>}
+      <div className="ev-fin-table"><table><thead><tr><th>Dia / Turno</th><th>Operador</th>{rotulos.map(r=><th key={r}>{r}</th>)}<th>Total líquido</th><th>Sobra/Falta</th><th>Ações</th></tr></thead><tbody>
+      {carregando?<tr><td colSpan={9}>Consultando fechamentos...</td></tr>:erro?<tr><td colSpan={9}>Totais indisponíveis.</td></tr>:!linhas.length?<tr><td colSpan={9}>Nenhum fechamento aprovado.</td></tr>:linhas.map(x=><Grupo key={x.dia} dia={x.dia} turnos={x.turnos} valores={x.valores} ver={()=>setDetalhe(x.dia)}/>)}
+      {!erro&&!carregando&&linhas.length>0&&<tr className="ev-fin-total-mes"><td colSpan={2}>TOTAL GERAL DO MÊS</td>{formas.map(k=><td key={k}>{brl(totais[k])}</td>)}<td>{brl(total(totais))}</td><td>{dif(somaDif(fechamentos))}</td><td/></tr>}
       </tbody></table></div>
+      {!erro&&!carregando&&<div style={{padding:"8px 22px"}}><strong>Contas pagas: {brl(despesasTotal)} · Diferença gerencial: {brl(total(totais)-despesasTotal)}</strong><details><summary>Detalhar contas pagas</summary>{despesas.map(d=><div key={d.id}>{d.pago_em} — {d.descricao} — {brl(Number(d.valor_pago))}</div>)}</details></div>}
       <footer className="ev-fin-footer"><span>{fechamentos.length} fechamento(s) aprovado(s)</span><button onClick={onClose}>Fechar</button></footer>
       {selecionado&&<div className="ev-fin-detail-overlay"><section className="ev-fin-detail" role="dialog" aria-label="Detalhes do dia"><header><h3>{selecionado.dia.split('-').reverse().join('/')}</h3><button onClick={()=>setDetalhe(null)}>×</button></header><div className="ev-fin-detail-body">{selecionado.turnos.map(t=><article key={t.id}><b>Turno {t.turno_numero} — {t.operador}</b>{formas.map((k,i)=><span key={k}>{rotulos[i]}: {brl(t[k])}</span>)}<span>Cartões brutos: {brl(t.debito+t.credito+t.taxas)}</span><span>Taxas: {brl(t.taxas)}</span><span>Diferença de caixa: {brl(numero(t.diferenca))}</span></article>)}</div><footer><button onClick={()=>setDetalhe(null)}>Fechar</button></footer></section></div>}
     </section>
@@ -86,4 +92,4 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
   </div>;
 }
 
-function Grupo({dia,turnos,valores,ver}:{dia:string;turnos:Fechamento[];valores:ReturnType<typeof soma>;ver:()=>void}){return <><tr className="ev-fin-dia"><td colSpan={8}>{dia.split('-').reverse().join('/')}</td></tr>{turnos.map(t=><tr key={t.id}><td>Turno {t.turno_numero}</td><td>{t.operador}</td>{formas.map(k=><td key={k}>{brl(t[k])}</td>)}<td>{brl(total(t))}</td><td/></tr>)}<tr className="ev-fin-total-dia"><td colSpan={2}>TOTAL DO DIA</td>{formas.map(k=><td key={k}>{brl(valores[k])}</td>)}<td>{brl(total(valores))}</td><td><button onClick={ver}>Ver</button></td></tr></>}
+function Grupo({dia,turnos,valores,ver}:{dia:string;turnos:Fechamento[];valores:ReturnType<typeof soma>;ver:()=>void}){return <><tr className="ev-fin-dia"><td colSpan={9}>{dia.split('-').reverse().join('/')}</td></tr>{turnos.map(t=><tr key={t.id}><td>Turno {t.turno_numero}</td><td>{t.operador}</td>{formas.map(k=><td key={k}>{brl(t[k])}</td>)}<td>{brl(total(t))}</td><td>{dif(Number(t.diferenca))}</td><td/></tr>)}<tr className="ev-fin-total-dia"><td colSpan={2}>TOTAL DO DIA</td>{formas.map(k=><td key={k}>{brl(valores[k])}</td>)}<td>{brl(total(valores))}</td><td>{dif(somaDif(turnos))}</td><td><button onClick={ver}>Ver</button></td></tr></>}

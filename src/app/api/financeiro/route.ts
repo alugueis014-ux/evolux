@@ -32,6 +32,7 @@ export async function GET(req:NextRequest){
  fechamentos.push({id:fechamento.data.id,caixa_turno_id:t.id,turno_numero:t.numero,fechado_em:t.fechado_em,operador:nome.data?.nome||'Não identificado',diferenca:fechamento.data.diferenca,...Object.fromEntries(Object.entries(valores).map(([k,v])=>[k,v/100]))});
  }
  const empresa=await db.from('empresas').select('razao_social,nome_fantasia,documento').eq('id',f.empresaId).single();if(empresa.error)throw empresa.error;
- return NextResponse.json({fechamentos,empresa:empresa.data},{headers});
+ const despesas=[];for(let o=0;;o+=500){const r=await c.admin.from('evolux_contas_pagar').select('id,descricao,pago_em,valor_pago').eq('empresa_id',f.empresaId).eq('situacao','pago').gte('pago_em',mes+'-01').lt('pago_em',fim.toISOString().slice(0,10)).order('id').range(o,o+499);if(r.error)throw r.error;for(const x of r.data){cent(x.valor_pago);despesas.push(x);}if(r.data.length<500)break;}
+ return NextResponse.json({fechamentos,despesas,empresa:empresa.data},{headers});
  }catch(e){console.error('Livro de Caixa',e);return NextResponse.json({error:e instanceof Error?e.message:'Falha na consulta do Livro de Caixa. Confira as permissões.'},{status:500,headers});}
 }

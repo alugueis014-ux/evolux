@@ -10,6 +10,7 @@ import NumericInput from "../NumericInput";
 import VendasLancamento from "./VendasLancamento";
 import EstoqueGestao, {type DadosEstoque,diasValidade} from "./EstoqueGestao";
 import VendasDia from "./VendasDia";
+import RelatoriosGerenciais from "./RelatoriosGerenciais";
 import RelatorioVendas from "./RelatorioVendas";
 import RecuperacoesPainel from "./RecuperacoesPainel";
 import Boletos from "./Boletos";
@@ -248,7 +249,7 @@ export default function Dashboard() {
     finally{setBackupOcupado(false);}
   }
   async function abrirRelatorio(tipo:string){
-    setMenuSuperior(null);if(tipo==="pendentes"){setBoletosAberto("alertas");return;}setRelatorioAberto(tipo);if(tipo==="vendas"||tipo==="acessos")return;setRelatorioDados([]);setRelatorioErro("");setRelatorioCarregando(true);
+    setMenuSuperior(null);if(tipo==="pendentes"){setBoletosAberto("alertas");return;}setRelatorioAberto(tipo);if(tipo==="vendas"||tipo==="acessos"||tipo.startsWith("gerencial:"))return;setRelatorioDados([]);setRelatorioErro("");setRelatorioCarregando(true);
     try{
       if(!supabase)throw new Error("Conexão indisponível.");
       const {data:{session}}=await supabase.auth.getSession();
@@ -615,11 +616,12 @@ export default function Dashboard() {
             <button onClick={()=>abrirLancamento("cancelamento")}>Cancelar venda realizada</button>
             <button onClick={()=>abrirLancamento("movimentacao")}>Movimentação de caixa</button>
           </>:<>
-            {([["vendas","Relatório geral de movimentação em vendas"],["pendentes","Pagamentos pendentes da empresa"],["balancete","Balanço e balancete financeiro"],["acessos","Histórico de acesso ao sistema"],["informacoes","Informações gerais"]] as const).map(([tipo,titulo])=><button key={tipo} onClick={()=>void abrirRelatorio(tipo)}>{titulo}</button>)}
+            {([["vendas","Relatório geral de movimentação em vendas"],["gerencial:periodo","Vendas por período"],["gerencial:taxas","Relatórios financeiros gerenciais"],["pendentes","Pagamentos pendentes da empresa"],["balancete","Balanço e balancete financeiro"],["acessos","Histórico de acesso ao sistema"],["informacoes","Informações gerais"]] as const).map(([tipo,titulo])=><button key={tipo} onClick={()=>void abrirRelatorio(tipo)}>{titulo}</button>)}
           </>}
         </div>}
       </div>)}
       <div className="ev-cadastros-anchor"><button onClick={()=>{setMenuSuperior(null);setRelatorioAberto("estoque");void atualizarEstoque();}}>Estoque</button></div>
+      <div className="ev-cadastros-anchor"><button type="button" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("vendas-rapido");}}>Relatório de Vendas</button></div>
     </nav>
     <div className="ev-toolbar" role="navigation" aria-label="Acesso rápido">
       <div className="ev-toolbar-scroll">
@@ -650,13 +652,15 @@ export default function Dashboard() {
     {relatorioAberto==="estoque"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" role="dialog" aria-modal="true" aria-label="Gestão de Estoque" style={{width:"min(760px,95vw)",background:"white",borderRadius:14,overflow:"hidden"}}><div className="ev-product-heading"><h2>Gestão de Estoque</h2><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div><div style={{padding:20,display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:14}}>{([
       ["cart","#D99012","Reposição de mercadorias",estoqueErro?null:baixo,"Produtos com estoque de 2 unidades ou menos",()=>setRelatorioAberto("reposicao")],
       ["bell","#D32232","Controle de validade",estoqueErro?null:validadeAlertas,"Lotes cadastrados com alerta",()=>setRelatorioAberto("validade")],
+      ["box","#0866D9","Relatórios de estoque",null,"Indicadores e reposição",()=>setRelatorioAberto("gerencial:negativo")],
       ["box","#0866D9","Consulta de estoque",null,"Consultar produtos cadastrados",()=>{setRelatorioAberto("");abrirJanela("produtos");}]
     ] as [IconName,string,string,number|null,string,()=>void][]).map(([icone,cor,titulo,valor,descricao,acao])=><button key={titulo} type="button" onClick={acao} style={{cursor:"pointer",textAlign:"left",background:"#fff",color:"#10264C",border:"1px solid #dbe4f1",borderRadius:12,padding:18,display:"grid",gap:10}}><span style={{color:cor}}><Icon name={icone} size={32}/></span><strong>{titulo}</strong>{valor!==null&&<strong style={{fontSize:24,color:cor}}>{valor}</strong>}<small>{descricao}</small></button>)}</div></section></div>}
     {(relatorioAberto==="reposicao"||relatorioAberto==="validade")&&<EstoqueGestao modo={relatorioAberto} voltar={()=>setRelatorioAberto("estoque")} fechar={()=>setRelatorioAberto("")} token={tokenGestao} dados={estoqueDados} erro={estoqueErro} atualizar={()=>void atualizarEstoque()}/>}
+    {relatorioAberto.startsWith("gerencial:")&&<RelatoriosGerenciais modoInicial={relatorioAberto.split(":")[1]} token={tokenGestao} fechar={()=>setRelatorioAberto("")}/>}
     {relatorioAberto==="dia"&&<VendasDia fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
-    {relatorioAberto==="vendas"&&<RelatorioVendas fechar={()=>setRelatorioAberto("")} token={async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;}}/>}
+    {(relatorioAberto==="vendas"||relatorioAberto==="vendas-rapido")&&<RelatorioVendas rapido={relatorioAberto==="vendas-rapido"} fechar={()=>setRelatorioAberto("")} token={async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;}}/>}
     {relatorioAberto==="acessos"&&<HistoricoAcessos fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
-    {relatorioAberto&&relatorioAberto!=="dia"&&relatorioAberto!=="vendas"&&relatorioAberto!=="acessos"&&relatorioAberto!=="estoque"&&relatorioAberto!=="reposicao"&&relatorioAberto!=="validade"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
+    {relatorioAberto&&!relatorioAberto.startsWith("gerencial:")&&relatorioAberto!=="dia"&&relatorioAberto!=="vendas"&&relatorioAberto!=="vendas-rapido"&&relatorioAberto!=="acessos"&&relatorioAberto!=="estoque"&&relatorioAberto!=="reposicao"&&relatorioAberto!=="validade"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
         {pagamentosAberto && <FormasPagamentoModal onClose={() => setPagamentosAberto(false)} />}
     {vendasLancamento&&<VendasLancamento modo={vendasLancamento} fechar={()=>setVendasLancamento("")} token={tokenGestao} empresaId={empresaId||""}/>}
     {boletosAberto&&<Boletos fechar={()=>setBoletosAberto("")} token={tokenGestao} alertas={boletosAberto==="alertas"}/>}

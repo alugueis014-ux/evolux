@@ -30,13 +30,13 @@ export default function PDV() {
   // Bloqueio preventivo da interface; os gatilhos financeiros no banco permanecem obrigatórios.
   const [caixaEmConferencia,setCaixaEmConferencia]=useState(false);
   const [verificandoConferencia,setVerificandoConferencia]=useState(false);
-  const avisoConferencia="Caixa em conferência — aguarde a aprovação do supervisor ou realize a recontagem. Não é permitido vender ou movimentar este turno.";
+  const avisoConferencia="Caixa em conferência — aguarde a decisão do supervisor. Não é permitido vender ou movimentar este turno.";
   async function verificarConferencia(turnoId:string):Promise<boolean>{
     if(!supabase)throw new Error("Conexão indisponível para verificar o caixa.");
     const {data,error}=await supabase.rpc("evolux_status_caixa",{p_caixa_turno_id:turnoId});
     if(error)throw new Error("Não foi possível verificar o fechamento do caixa: "+error.message);
-    // A existência de uma tentativa, mesmo devolvida, mantém o turno bloqueado.
-    const bloqueado=String(data?.status||"")!=="novo";
+    // Uma conferência devolvida libera o mesmo turno para novas operações.
+    const bloqueado=!["novo","devolvido"].includes(String(data?.status||""));
     setCaixaEmConferencia(bloqueado);
     return bloqueado;
   }
@@ -64,13 +64,16 @@ export default function PDV() {
           return;
         }
         if(resposta.turno?.id!==turnoId){setCaixaEmConferencia(true);return;}
-        setCaixaEmConferencia(status!=="novo");
+        setCaixaEmConferencia(!["novo","devolvido"].includes(status));
         if(status==="pendente")setFechamentoStatus("Contagem já enviada. Aguarde a decisão do supervisor.");
-        else if(status==="devolvido"||status==="recusado"){
+        else if(status==="devolvido"){
           setFechamentoStatus("");
           if(ultimoStatus!==status){
-            setErroCaixa("Contagem devolvida pelo supervisor. Realize a recontagem pelo fechamento de caixa (F10).");
-            setFechamentoErro("Contagem devolvida pelo supervisor. Realize a recontagem.");
+            setFechamentoAberto(false);
+            setFechamentoValores({dinheiro:"",pix:"",cartao:""});
+            setFechamentoObservacao("");
+            setErroCaixa("Conferência recusada pelo administrador. Caixa liberado para novas vendas.");
+            setFechamentoErro("");
           }
         }
         ultimoStatus=status;
