@@ -2,7 +2,7 @@
 import {fetchGuia} from "@/lib/sessao-guia-client";
 import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
 import {useState,useEffect,useRef} from 'react';
-import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
+import {createClient} from "@supabase/supabase-js";
 type Row=Record<string,any>;
 const money=(v:unknown)=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const date=(v:string)=>new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});

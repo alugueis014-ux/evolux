@@ -6,7 +6,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 const TAMANHO_PAGINA = 1000;
 const LIMITE_DE_SEGURANCA = 50000; // evita laço infinito em caso de erro inesperado
 
-async function consultarProdutosAtivos(db: SupabaseClient, empresaId: string, campos: string) {
+type ResultadoProdutos = { data: unknown[]; error: null } | { data: null; error: { message: string } };
+
+async function consultarProdutosAtivos(db: SupabaseClient, empresaId: string, campos: string): Promise<ResultadoProdutos> {
   const todos: unknown[] = [];
   for (let inicio = 0; inicio < LIMITE_DE_SEGURANCA; inicio += TAMANHO_PAGINA) {
     const { data, error } = await db
