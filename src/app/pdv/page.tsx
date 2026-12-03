@@ -1,10 +1,11 @@
 "use client";
 import {fetchGuia,limparSessaoGuia} from "@/lib/sessao-guia-client";
 import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
+import Crediario from "../dashboard/Crediario";
 import NumericInput from "../NumericInput";
 
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import Link from "next/link";
 import RelatoriosConferencia from "./RelatoriosConferencia";
 import ClientesModal from "../dashboard/ClientesModal";
@@ -898,7 +899,7 @@ export default function PDV() {
       const descontoRecibo=descontoBanco===undefined?subtotalRecibo-totalVenda:Number(descontoBanco);
       if(Math.round((subtotalRecibo-descontoRecibo)*100)!==Math.round(totalVenda*100))throw new Error("Subtotal, desconto e total não conferem.");
       const dataVendaHistorico=historicoHorario(venda);
-      const pagamentosRecibo={dinheiro:0,pix:0,cartao:0};
+      const pagamentosRecibo={dinheiro:0,pix:0,cartao:0,crediario:0};
       for(const p of pagos){
         const forma=String(p.forma);
         if(!(forma in pagamentosRecibo))throw new Error("Forma de pagamento não suportada na impressão: "+forma);
@@ -931,7 +932,7 @@ export default function PDV() {
     const horaVenda=dataHora[1]||"";
     const cliente=v.cliente&&v.cliente!=="Consumidor não identificado"?`<div>Cliente: ${escapar(v.cliente)}</div>`:"";
     const itens=v.itens.map((i,indice)=>`<div class="item"><div class="descricao">${String(indice+1).padStart(2,"0")} ${escapar(i.descricao)}</div><div class="calculo">${i.quantidade} UN × ${valor(i.preco)} = ${valor(i.quantidade*i.preco)}</div></div>`).join("");
-    const formas=([['Dinheiro',v.pagamentos.dinheiro],['PIX',v.pagamentos.pix],['Cartão crédito/débito',v.pagamentos.cartao]] as const).filter(([,n])=>n>0).map(([nome,n])=>`<div class="linha"><span>${nome}</span><span>${valor(n)}</span></div>`).join("");
+    const formas=([['Dinheiro',v.pagamentos.dinheiro],['PIX',v.pagamentos.pix],['Cartão crédito/débito',v.pagamentos.cartao],['Crediário',v.pagamentos.crediario||0]] as const).filter(([,n])=>n>0).map(([nome,n])=>`<div class="linha"><span>${nome}</span><span>${valor(n)}</span></div>`).join("");
     const html=`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"/><title>Cupom de venda #${v.numero}</title><style>
       @page{size:80mm auto;margin:2mm}
       *{box-sizing:border-box}
@@ -960,7 +961,7 @@ export default function PDV() {
       <div class="linha"><span>Desconto</span><span>- ${valor(v.desconto)}</span></div>
       <div class="linha total"><span>TOTAL</span><span>${valor(v.total)}</span></div></div>
       <div class="separador"></div>${formas}
-      <div class="separador"></div><div class="rodape">OBRIGADO PELA PREFERÊNCIA!</div>
+      <div class="rodape">OBRIGADO PELA PREFERÊNCIA!</div>
       <script>window.addEventListener('load',()=>{window.focus();window.print();});<\/script></body></html>`;
       if(janela.closed)throw new Error("A janela de impressão foi fechada.");
       janela.document.open();janela.document.write(html);janela.document.close();
@@ -999,7 +1000,7 @@ export default function PDV() {
   }
 
 
-  const [operador, setOperador] = useState("ADMINISTRADOR");
+  const [operador, setOperador] = useState("");
   const [perfilFuncionario, setPerfilFuncionario] = useState<"administrador"|"vendedor"|null>(null);
   const [empresaId, setEmpresaId] = useState("");
   useEffect(()=>{
@@ -1014,6 +1015,14 @@ export default function PDV() {
   const [dadosEmpresaCupom,setDadosEmpresaCupom] = useState<Record<string,unknown>>({});
   const [carrinho, setCarrinho] = useState<Linha[]>([]);
   const [modalOperacao,setModalOperacao] = useState<"pagamento"|"devolucao"|null>(null);
+  const [crediario,setCrediario]=useState("");
+  const [parcelar,setParcelar]=useState(false),[numeroParcelas,setNumeroParcelas]=useState(1),[receberCrediario,setReceberCrediario]=useState(false);
+  const tokenCrediario=useCallback(async()=>{const r=await supabase?.auth.getSession();if(!r?.data.session)throw Error("Sessão expirada");return r.data.session.access_token;},[]);
+  function abrirParcelamento(){const d=new Date();d.setDate(d.getDate()+30);setVencimentoCrediario(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(d));setNumeroParcelas(1);setParcelar(true);}
+
+  const [pedirClienteCrediario,setPedirClienteCrediario]=useState(false);
+  const [buscaClienteCrediario,setBuscaClienteCrediario]=useState(false);
+  const [vencimentoCrediario,setVencimentoCrediario]=useState("");
   const [pagamentos,setPagamentos] = useState({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});
   const [cartaoModalidade,setCartaoModalidade] = useState<"debito"|"credito">("debito");
   const [cartaoBandeira,setCartaoBandeira] = useState("visa");
@@ -1028,7 +1037,7 @@ export default function PDV() {
   const [finalizandoVenda,setFinalizandoVenda] = useState(false);
   const finalizandoRef = useRef(false);
   const [erroPagamento,setErroPagamento] = useState("");
-  const [vendaConfirmada,setVendaConfirmada] = useState<{numero:number;total:number;troco:number;subtotal:number;desconto:number;data:string;itens:{descricao:string;quantidade:number;preco:number}[];cliente:string;pagamentos:{dinheiro:number;pix:number;cartao:number}}|null>(null);
+  const [vendaConfirmada,setVendaConfirmada] = useState<{numero:number;total:number;troco:number;subtotal:number;desconto:number;data:string;itens:{descricao:string;quantidade:number;preco:number}[];cliente:string;parcelas?:{vencimento:string;valor:number}[];documento?:string;pagamentos:{dinheiro:number;pix:number;cartao:number;crediario?:number}}|null>(null);
   const chaveVendaRef = useRef<string|null>(null);
   const [numeroControle,setNumeroControle]=useState("");
   const reservaTurnoRef=useRef("");
@@ -1292,6 +1301,7 @@ export default function PDV() {
 
   useEffect(() => {
     const atalho = (e: KeyboardEvent) => {
+      if(receberCrediario){if(/^F\d+$/.test(e.key))e.preventDefault();return;}
       if(edicaoQtd){if(e.key==="Enter"){e.preventDefault();if(!e.repeat)void confirmarQtd();return;}if(e.key==="Escape"){e.preventDefault();setEdicaoQtd(null);}else if(e.key.startsWith("F"))e.preventDefault();return;}
       if(financeiraPedido||financeiraOcupada){e.preventDefault();return;}
       if(pinAcao){if(["Escape","F9","Delete"].includes(e.key))e.preventDefault();return;}
@@ -1314,6 +1324,15 @@ export default function PDV() {
             if(fechamentoAberto){if(e.key==="Escape"){e.preventDefault();if(!fechamentoEnviando)setFechamentoAberto(false);}return;}
       if (telaVenda) {
         if(cadastroRapido)return;
+        if(parcelar||receberCrediario)return;
+        if(pedirClienteCrediario){if(e.key==="Escape"){e.preventDefault();cancelarClienteCrediario();}else if(e.key.startsWith("F"))e.preventDefault();return;}
+        if(buscaClienteCrediario&&modalCliente){
+          if(e.key==="Escape"){e.preventDefault();cancelarClienteCrediario();}
+          else if(e.key==="F5"){e.preventDefault();setEditarRapidoId(null);setCadastroRapido("cliente");}
+          else if(e.key==="F4"){e.preventDefault();editarCadastroRapido();}
+          else if(e.key.startsWith("F"))e.preventDefault();
+          return;
+        }
         if(trocaPDVBuscaAberta){if(e.key==="F2"){e.preventDefault();if(!e.repeat){setTrocaPDVCatalogoFiltro("");setTrocaPDVCatalogoAberto(true);}return;}if(e.key==="Escape"){e.preventDefault();if(trocaPDVCatalogoAberto)setTrocaPDVCatalogoAberto(false);else setTrocaPDVBuscaAberta(false);}return;}
         if(trocaPDVFinalizar){
           if(configurandoCartao){
@@ -1398,11 +1417,11 @@ export default function PDV() {
       if (e.key === "F11") { e.preventDefault(); document.getElementById("ev-modo-inicial")?.focus(); }
       if (e.key === "F12") { e.preventDefault(); document.getElementById("ev-operador-inicial")?.focus(); }
     };
-    const capturarQtd=(e:KeyboardEvent)=>{if(e.key==="F6"&&telaVenda&&!modalOperacao&&!modalCliente&&!modalPesquisa&&!trocaPDVAtiva&&!trocaPDVBuscaAberta&&!trocaPDVFinalizar&&!cadastroRapido&&!cancelamentoAberto&&!pinAcao&&!financeiraPedido&&!financeiraOcupada){e.preventDefault();e.stopPropagation();if(!e.repeat&&!edicaoQtd)abrirEdicaoQtd(itemSelecionado);}};
+    const capturarQtd=(e:KeyboardEvent)=>{if(!receberCrediario&&e.key==="F6"&&telaVenda&&!modalOperacao&&!modalCliente&&!modalPesquisa&&!trocaPDVAtiva&&!trocaPDVBuscaAberta&&!trocaPDVFinalizar&&!cadastroRapido&&!cancelamentoAberto&&!pinAcao&&!financeiraPedido&&!financeiraOcupada){e.preventDefault();e.stopPropagation();if(!e.repeat&&!edicaoQtd)abrirEdicaoQtd(itemSelecionado);}};
     window.addEventListener("keydown", capturarQtd, true);
     window.addEventListener("keydown", atalho);
     return () => {window.removeEventListener("keydown", capturarQtd, true);window.removeEventListener("keydown", atalho);};
-  }, [edicaoQtd,novaQtd,caixaEmConferencia,verificandoConferencia,financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, descontoTipo, trocaPDVOcupada, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
+  }, [parcelar,receberCrediario,pedirClienteCrediario,buscaClienteCrediario,clienteSelecionado,crediario,vencimentoCrediario,edicaoQtd,novaQtd,caixaEmConferencia,verificandoConferencia,financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, descontoTipo, trocaPDVOcupada, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
 
   useEffect(() => {
     let ativo = true;
@@ -1414,7 +1433,7 @@ export default function PDV() {
       const {data: papelAtual}=await supabase.from("empresa_usuarios").select("papel").eq("usuario_id",user.id).limit(1).maybeSingle();
       if(!papelAtual||!["administrador","vendedor"].includes(papelAtual.papel)){window.location.replace("/");return;}
       const {data: perfilAtual}=await supabase.from("evolux_usuarios_acesso").select("ativo").eq("usuario_id",user.id).maybeSingle();
-      if(perfilAtual?.ativo===false){await supabase.auth.signOut();window.location.replace("/");return;}
+      if(perfilAtual?.ativo===false){await supabase.auth.signOut({scope:"local"});window.location.replace("/");return;}
       const funcionarioId=sessionStorage.getItem("evolux_funcionario_validado");
       const empresaSelecionada=sessionStorage.getItem("evolux_empresa_selecionada");
       if(!funcionarioId||!empresaSelecionada){window.location.replace("/selecionar-usuario");return;}
@@ -1440,7 +1459,7 @@ export default function PDV() {
         return;
       }
       setUsuarioId(user.id);
-      const { data: vinculo, error: erroVinculo } = await supabase.from("empresa_usuarios").select("empresa_id").eq("usuario_id", user.id).limit(1);
+      const { data: vinculo, error: erroVinculo } = await supabase.from("empresa_usuarios").select("empresa_id").eq("usuario_id", user.id).eq("empresa_id",empresaSelecionada).limit(1);
       if (!ativo) return;
       if (erroVinculo || !vinculo?.length) { setErro("Não foi possível identificar a empresa do usuário."); setCarregando(false); return; }
       const id = vinculo[0].empresa_id;
@@ -1466,12 +1485,12 @@ export default function PDV() {
     ? Math.round(totalCentavos * (Number(descontoPagamento.replace(",",".")) || 0) / 100)
     : centavos(descontoPagamento);
   const totalPagarCentavos = Math.max(0,totalCentavos-descontoCentavos);
-  const pagoCentavos = centavos(pagamentos.dinheiro)+centavos(pagamentos.pix)+centavos(pagamentos.debito)+centavos(pagamentos.credito);
+  const pagoCentavos = centavos(crediario)+centavos(pagamentos.dinheiro)+centavos(pagamentos.pix)+centavos(pagamentos.debito)+centavos(pagamentos.credito);
   const restanteCentavos = Math.max(0,totalPagarCentavos-pagoCentavos);
   const trocoCentavos = Math.min(centavos(pagamentos.dinheiro),Math.max(0,pagoCentavos-totalPagarCentavos));
-  const pagamentosNaoDinheiro = centavos(pagamentos.pix)+centavos(pagamentos.debito)+centavos(pagamentos.credito);
+  const pagamentosNaoDinheiro = centavos(crediario)+centavos(pagamentos.pix)+centavos(pagamentos.debito)+centavos(pagamentos.credito);
   const valoresValidos = [pagamentos.dinheiro,pagamentos.pix,pagamentos.debito,pagamentos.credito,descontoPagamento].every(v=>!v.trim()||/^(?:\d+)(?:[.,]\d{1,2})?$/.test(v.trim())) && (descontoTipo!=="percentual" || Number(descontoPagamento.replace(",","."))<=100);
-  const pagamentoValido = carrinho.length>0 && valoresValidos && descontoCentavos<=totalCentavos && pagoCentavos>=totalPagarCentavos && pagamentosNaoDinheiro<=totalPagarCentavos && trocoCentavos===pagoCentavos-totalPagarCentavos && (centavos(pagamentos.debito)===0||(cartoesConfigurados.debito&&!!bandeiraDebito)) && (centavos(pagamentos.credito)===0||(cartoesConfigurados.credito&&!!bandeiraCredito&&cartaoParcelas>0));
+  const pagamentoValido = (!crediario || (/^\d+(?:[.,]\d{1,2})?$/.test(crediario)&&centavos(crediario)>0&&!!clienteSelecionado?.id&&!!vencimentoCrediario)) && carrinho.length>0 && valoresValidos && descontoCentavos<=totalCentavos && pagoCentavos>=totalPagarCentavos && pagamentosNaoDinheiro<=totalPagarCentavos && trocoCentavos===pagoCentavos-totalPagarCentavos && (centavos(pagamentos.debito)===0||(cartoesConfigurados.debito&&!!bandeiraDebito)) && (centavos(pagamentos.credito)===0||(cartoesConfigurados.credito&&!!bandeiraCredito&&cartaoParcelas>0));
   function alterarPagamento(campo:"dinheiro"|"pix"|"cartao"|"debito"|"credito",valor:string){
     if(operacaoEnviada)return;
     setErroPagamento("");
@@ -1501,14 +1520,18 @@ export default function PDV() {
     setConfigurandoCartao(null);
   }
   function focarPagamento(campo:string){window.requestAnimationFrame(()=>pagamentoRefs.current[campo]?.focus());}
-  function limparPagamentoVenda(){setDescontoPagamento("");setDescontoTipo("valor");setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setCartaoModalidade("debito");setCartaoBandeira("visa");setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setErroPagamento("");}
+  function cancelarClienteCrediario(){setPedirClienteCrediario(false);setBuscaClienteCrediario(false);setModalCliente(false);setCrediario("");setVencimentoCrediario("");focarPagamento("dinheiro");}
+  function selecionarCrediario(){if(operacaoEnviada||finalizandoRef.current)return;if(!clienteSelecionado?.id)setPedirClienteCrediario(true);else if(!vencimentoCrediario)abrirParcelamento();}
+  function escolherClienteRapido(c:Record<string,unknown>){setClienteSelecionado(c);setClienteBusca(nomeCliente(c));setModalCliente(false);if(buscaClienteCrediario){setBuscaClienteCrediario(false);abrirParcelamento();}}
+  function fecharBuscaRapida(){if(buscaClienteCrediario)cancelarClienteCrediario();else setModalCliente(false);}
+  function limparPagamentoVenda(){setPedirClienteCrediario(false);setBuscaClienteCrediario(false);setCrediario("");setVencimentoCrediario("");setDescontoPagamento("");setDescontoTipo("valor");setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setCartaoModalidade("debito");setCartaoBandeira("visa");setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setErroPagamento("");}
   function limparPagamentoTroca(){limparPagamentoVenda();setTrocaErroPagamento("");}
   function abrirPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(true);}
   function fecharPagamentoTroca(){if(trocaPDVLock.current||trocaPDVChave.current)return;limparPagamentoTroca();setTrocaPDVFinalizar(false);}
   function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}if(!operacaoEnviada&&!finalizandoRef.current&&modalOperacao!=="pagamento")limparPagamentoVenda();setModalOperacao("pagamento");}
   function fecharPagamento(){if(finalizandoRef.current || operacaoEnviada)return;limparPagamentoVenda();setModalOperacao(null);}
   async function confirmarPagamento(){
-    if(pinAcao || finalizandoRef.current || configurandoCartao || vendaConfirmada || !pagamentoValido || !supabase || !empresaId || !turno)return;
+    if(parcelar || pedirClienteCrediario || buscaClienteCrediario || pinAcao || finalizandoRef.current || configurandoCartao || vendaConfirmada || !pagamentoValido || !supabase || !empresaId || !turno)return;
     try{if(await verificarConferencia(turno.id)){setErroPagamento(avisoConferencia);return;}}catch(e){setErroPagamento(e instanceof Error?e.message:"Não foi possível verificar o turno.");return;}
     if(!chaveVendaRef.current){setErroPagamento("Controle não reservado.");return;}
     finalizandoRef.current=true;
@@ -1528,10 +1551,10 @@ export default function PDV() {
         p_desconto:descontoCentavos/100
       };
       const autorizacao=estoqueAutorizacao.current?.referencia===chaveVendaRef.current?estoqueAutorizacao.current:null;
-      const normal=await supabase.rpc("evolux_finalizar_venda",args);
+      const normal=centavos(crediario)>0?await (async()=>{const sessionToken=await tokenCrediario();const r=await fetchGuia("/api/crediario",{method:"POST",headers:{Authorization:`Bearer ${sessionToken}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"venda",args,valor:centavos(crediario)/100,vencimento:vencimentoCrediario,parcelas:numeroParcelas})});const d=await r.json();return {data:d.data,error:r.ok?null:{message:d.error,code:d.codigo,details:"",hint:""}};})():await supabase.rpc("evolux_finalizar_venda",args);
       let data=normal.data;
       let error: { message: string; code?: string; details: string; hint: string } | null = normal.error;
-      if(autorizacao && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
+      if(!centavos(crediario) && autorizacao && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
         const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Sessão expirada.");
         const r=await fetchGuia("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao.id,args})});
         const d=await r.json();if(!r.ok){error={message:d.error||"Falha na venda autorizada",code:d.codigo,details:"",hint:""};}else {data=d.data;error=null;}
@@ -1549,8 +1572,8 @@ export default function PDV() {
          troco:Number(data.troco ?? trocoCentavos/100),subtotal:Number(data.subtotal ?? total),
          desconto:Number(data.desconto ?? descontoCentavos/100),data:new Date().toLocaleString("pt-BR"),
          itens:carrinho.map(l=>({descricao:l.produto.descricao,quantidade:l.quantidade,preco:Number(l.produto.preco_venda)})),
-         cliente:clienteSelecionado?nomeCliente(clienteSelecionado):"Consumidor não identificado",
-         pagamentos:{dinheiro:centavos(pagamentos.dinheiro)/100,pix:centavos(pagamentos.pix)/100,cartao:(centavos(pagamentos.debito)+centavos(pagamentos.credito))/100}
+         cliente:clienteSelecionado?nomeCliente(clienteSelecionado):"Consumidor não identificado",parcelas:data.parcelas,documento:String(clienteSelecionado?.documento||""),
+         pagamentos:{dinheiro:centavos(pagamentos.dinheiro)/100,pix:centavos(pagamentos.pix)/100,cartao:(centavos(pagamentos.debito)+centavos(pagamentos.credito))/100,crediario:centavos(crediario)/100}
        });
     }catch(e){
       const mensagem = e instanceof Error ? e.message : "Falha na finalização";
@@ -1574,9 +1597,9 @@ export default function PDV() {
       setFinalizandoVenda(false);
     }
   }
-  function imprimirCupom(){
-    if(!vendaConfirmada)return;
-    const v=vendaConfirmada;
+  function imprimirCupom(venda=vendaConfirmada){
+    if(!venda)return;
+    const v=venda;
     // Evita imprimir preços divergentes dos totais registrados pelo banco.
     const soma=v.itens.reduce((a,i)=>a+Math.round(i.preco*100)*i.quantidade,0);
     if(Math.round(soma)!==Math.round(v.subtotal*100)){
@@ -1605,7 +1628,7 @@ export default function PDV() {
     const horaVenda=dataHora[1]||"";
     const cliente=v.cliente&&v.cliente!=="Consumidor não identificado"?`<div>Cliente: ${escapar(v.cliente)}</div>`:"";
     const itens=v.itens.map((i,indice)=>`<div class="item"><div class="descricao">${String(indice+1).padStart(2,"0")} ${escapar(i.descricao)}</div><div class="calculo">${i.quantidade} UN × ${valor(i.preco)} = ${valor(i.quantidade*i.preco)}</div></div>`).join("");
-    const formas=([['Dinheiro',v.pagamentos.dinheiro],['PIX',v.pagamentos.pix],['Cartão crédito/débito',v.pagamentos.cartao]] as const).filter(([,n])=>n>0).map(([nome,n])=>`<div class="linha"><span>${nome}</span><span>${valor(n)}</span></div>`).join("");
+    const formas=([['Dinheiro',v.pagamentos.dinheiro],['PIX',v.pagamentos.pix],['Cartão crédito/débito',v.pagamentos.cartao],['Crediário',v.pagamentos.crediario||0]] as const).filter(([,n])=>n>0).map(([nome,n])=>`<div class="linha"><span>${nome}</span><span>${valor(n)}</span></div>`).join("");
     const html=`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"/><title>Cupom de venda #${v.numero}</title><style>
       @page{size:80mm auto;margin:2mm}
       *{box-sizing:border-box}
@@ -1635,7 +1658,7 @@ export default function PDV() {
       <div class="linha"><span>Desconto</span><span>- ${valor(v.desconto)}</span></div>
       <div class="linha total"><span>TOTAL</span><span>${valor(v.total)}</span></div></div>
       <div class="separador"></div>${formas}
-      <div class="separador"></div><div class="rodape">OBRIGADO PELA PREFERÊNCIA!</div>
+      ${v.pagamentos.crediario?`<div class="separador"></div><strong>COMPROVANTE DE CREDIÁRIO</strong><div>CPF/CNPJ: ${escapar(v.documento||"")}</div>${(v.parcelas||[]).map((p,i)=>`<div class="linha"><span>${i+1} - ${escapar(p.vencimento.split('-').reverse().join('/'))}</span><span>${valor(p.valor)}</span></div>`).join('')}<div>Reconheço a dívida acima. Multa única de 2% e juros de mora de 1% ao mês, proporcionais ao atraso.</div><div style="margin-top:12mm;border-top:1px solid;text-align:center">Assinatura do cliente</div><div>Via da empresa • Documento não fiscal</div>`:`<div class="rodape">OBRIGADO PELA PREFERÊNCIA!</div>`}
       <script>window.addEventListener('load',()=>{window.focus();window.print();});<\/script></body></html>`;
     janela.document.open();janela.document.write(html);janela.document.close();
     novaVendaAposConfirmacao();
@@ -1781,6 +1804,8 @@ export default function PDV() {
     </div>
   </main>;
 
+  if(receberCrediario&&turno) return <Crediario independente fechar={()=>setReceberCrediario(false)} token={tokenCrediario} turno={turno.id}/>;
+
   if (!telaVenda) return <main className="ev-caixa-livre">
     {erroCaixa && !abertura && <div role="alert" className="ev-caixa-erro">{erroCaixa}</div>}
     {processandoCaixa && !abertura && <div className="ev-caixa-processando">Consultando situação do caixa...</div>}
@@ -1810,7 +1835,7 @@ export default function PDV() {
 
     <header className="ev-novo-topo">
       <div className="ev-novo-marca"><div className="ev-novo-simbolo">E</div><div><strong>EVOLU<span>X</span></strong><small>GESTÃO EMPRESARIAL • PDV</small></div></div>
-      <div className="ev-novo-turno"><button type="button" onClick={()=>{void fetchGuia('/api/funcionarios/validar',{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('Falha ao encerrar sessão');limparSessaoGuia();window.location.assign('/selecionar-usuario')}).catch(()=>alert('Não foi possível trocar o usuário. Tente novamente.'))}} style={{background:"#fff",color:"#102c58",border:"1px solid #cbd9e9",borderRadius:9,padding:"9px 12px",fontWeight:700,cursor:"pointer"}}>Trocar usuário</button>{perfilFuncionario==="administrador"&&<button type="button" className="ev-novo-sair ev-novo-sair-topo" onClick={sairPDV} aria-label="Sair do PDV e voltar ao painel"><span aria-hidden="true">↪</span> Sair do PDV <kbd>Esc</kbd></button>}<span className="ev-novo-status"><i/> {turno ? "Caixa aberto" : "Caixa não iniciado"}</span><span>Terminal 01 • {turno ? `Turno ${String(turno.numero).padStart(2,"0")}` : "Sem turno"} • {operador}</span><RelogioPDV/></div>
+      <div className="ev-novo-turno"><button type="button" onClick={()=>{if(!supabase){alert("Conexão com o Supabase indisponível.");return;}void supabase.auth.getSession().then(({data})=>fetchGuia('/api/funcionarios/validar',{method:'DELETE',headers:{Authorization:`Bearer ${data.session?.access_token||''}`}})).then(r=>{if(!r.ok)throw Error('Falha ao encerrar sessão');limparSessaoGuia();window.location.assign('/selecionar-usuario')}).catch(()=>alert('Não foi possível trocar o usuário. Tente novamente.'))}} style={{background:"#fff",color:"#102c58",border:"1px solid #cbd9e9",borderRadius:9,padding:"9px 12px",fontWeight:700,cursor:"pointer"}}>Trocar usuário</button>{perfilFuncionario==="administrador"&&<button type="button" className="ev-novo-sair ev-novo-sair-topo" onClick={sairPDV} aria-label="Sair do PDV e voltar ao painel"><span aria-hidden="true">↪</span> Sair do PDV <kbd>Esc</kbd></button>}<span className="ev-novo-status"><i/> {turno ? "Caixa aberto" : "Caixa não iniciado"}</span><span>Terminal 01 • {turno ? `Turno ${String(turno.numero).padStart(2,"0")}` : "Sem turno"} • {operador}</span><RelogioPDV/></div>
     </header>
     <div className="ev-novo-conteudo ev-m2-conteudo">
       <section className="ev-m2-hero" aria-label="Resumo do caixa">
@@ -1842,7 +1867,7 @@ export default function PDV() {
           </div>
         </section>
         <section className="ev-novo-lateral"><div className="ev-novo-secao"><div className="ev-m2-side-heading"><span aria-hidden="true">▱</span><div><h2>Gestão do Caixa</h2><p>Operações e consultas do turno</p></div></div></div><div className="ev-novo-acoes">
-          <button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone">▤</span><span><strong>Consulta de vendas</strong><small>Consultar turno e vendas do dia</small></span><em>Consultar →</em></button>
+          <button type="button" onClick={()=>{if(!turno||caixaEmConferencia||verificandoConferencia){setErroCaixa("Abra um turno disponível para receber crediário.");return;}setReceberCrediario(true);}}><span className="ev-novo-icone">$</span><span><strong>Receber Crediário</strong><small>Consultar e receber parcelas</small></span></button><button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone">▤</span><span><strong>Consulta de vendas</strong><small>Consultar turno e vendas do dia</small></span><em>Consultar →</em></button>
           <button type="button" onClick={abrirCancelamentos} title="Localizar venda para cancelamento"><span className="ev-novo-icone">⇄</span><span><strong>Cancelamento de venda</strong><small>Localizar venda original</small></span><em>Acessar →</em></button>
     {empresaId&&usuarioId&&<RelatoriosConferencia turnoId={turno?.id||""} />}
           <button type="button" onClick={()=>abrirMovCaixa("sangria")} title="Retirar dinheiro da gaveta"><span className="ev-novo-icone">−</span><span><strong>Sangria</strong><small>Retirada de dinheiro do turno</small></span><em>Registrar →</em></button>
@@ -2368,14 +2393,14 @@ export default function PDV() {
       <p className="ev-pag-nota">Trocas com ou sem venda original: dinheiro e PIX disponíveis. Cartões e reembolsos ainda indisponíveis.</p>
       <footer><button type="button" onClick={fecharPagamentoTroca}>Voltar à troca (Esc)</button><button type="button" disabled={!trocaPDVPodeConfirmar||trocaPDVOcupada||!!trocaPDVChave.current} onClick={()=>void confirmarTrocaPDV()}>{trocaPDVOcupada?"Registrando...":"Confirmar troca (F12)"}</button></footer>
     </section></div>}
-    {modalOperacao&&<div className={`ev-venda-overlay${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-overlay-ajustado":""}`}><section className={`ev-operacao-dialog ev-pagamento-novo${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-compacto":""}`} role="dialog" aria-modal="true" aria-label={modalOperacao==="pagamento"?"Confirmando pagamento":"Troca ou devolução"}>
+    {modalOperacao&&!buscaClienteCrediario&&<div className={`ev-venda-overlay${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-overlay-ajustado":""}`}><section className={`ev-operacao-dialog ev-pagamento-novo${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-compacto":""}`} role="dialog" aria-modal="true" aria-label={modalOperacao==="pagamento"?"Confirmando pagamento":"Troca ou devolução"}>
       <header><h2>{modalOperacao==="pagamento"?"CONFIRMAÇÃO DE PAGAMENTO":"Troca ou devolução"}</h2><button type="button" onClick={()=>{if(vendaConfirmada)novaVendaAposConfirmacao();else fecharPagamento();}} disabled={finalizandoVenda} aria-label="Fechar">×</button></header>
       {modalOperacao==="pagamento" ? vendaConfirmada ? <>
         <div className="ev-pag-resumo"><span>VENDA CONFIRMADA</span><strong>#{vendaConfirmada.numero}</strong></div>
         <div className="ev-pag-totais"><div><span>TOTAL</span><strong>{dinheiro(vendaConfirmada.total)}</strong></div><div><span>TROCO</span><strong>{dinheiro(vendaConfirmada.troco)}</strong></div></div>
         <div className="ev-pag-impressao-pergunta" role="status"><strong>VENDA FINALIZADA COM SUCESSO!</strong><span>Deseja imprimir o cupom do cliente?</span><small>Comprovante não fiscal — papel térmico de 80 mm</small></div>
         {erroPagamento&&<p className="ev-pag-erro" role="alert">{erroPagamento}</p>}
-        <footer><button type="button" onClick={novaVendaAposConfirmacao}>Não, voltar ao Caixa Livre (Esc)</button><button type="button" onClick={imprimirCupom}>Sim, imprimir cupom (F12)</button></footer>
+        <footer><button type="button" onClick={novaVendaAposConfirmacao}>Não, voltar ao Caixa Livre (Esc)</button><button type="button" onClick={()=>imprimirCupom()}>Sim, imprimir cupom (F12)</button></footer>
       </> : <>
         <div className="ev-pag-duas-colunas"><div className="ev-pag-meios">        <p className="ev-pag-instrucao">Formas de pagamento</p>
         <div className="ev-pag-campos">
@@ -2386,6 +2411,10 @@ export default function PDV() {
               <span>{f.modalidade==="debito"?`Débito · ${{visa:"Visa",mastercard:"Mastercard",elo:"Elo"}[bandeiraDebito]||bandeiraDebito}`:`Crédito · ${{visa:"Visa",mastercard:"Mastercard",elo:"Elo",amex:"Amex",diners:"Diners"}[bandeiraCredito]||bandeiraCredito} · ${cartaoParcelas}x`}</span>
             </div>}
           </div>)}
+        <div className="ev-pag-crediario" style={{display:"grid",gap:5,minWidth:0}}>
+            <label className="ev-pag-linha" style={{background:"#fff4df",borderLeft:"4px solid #b7791f",minWidth:0}}><span>Crediário</span><div className="ev-pag-entrada"><span>R$</span><NumericInput decimalSeparator="," inputMode="decimal" aria-label="Crediário" ref={el=>{pagamentoRefs.current.crediario=el;}} disabled={operacaoEnviada} value={crediario} onFocus={selecionarCrediario} onClick={selecionarCrediario} onChange={e=>{setCrediario(e.target.value);selecionarCrediario();}} placeholder="0,00"/></div></label>
+            {centavos(crediario)>0&&<button type="button" onClick={()=>setParcelar(true)}>{numeroParcelas} parcela(s) • {vencimentoCrediario} • Alterar</button>}
+          </div>
         </div>
 </div><div className="ev-pag-financeiro"><h3>Resumo da venda</h3>        <div className="ev-pag-resumo"><span>Total da venda</span><strong>{dinheiro(total)}</strong></div>
         <div className="ev-pag-desconto" style={{display:"grid",gap:10}}>
@@ -2399,7 +2428,7 @@ export default function PDV() {
           {(descontoCentavos>totalCentavos||(descontoTipo==="percentual"&&Number(descontoPagamento.replace(",","."))>100))&&<p role="alert" className="ev-pag-erro">O desconto não pode ultrapassar o total da venda.</p>}
         </div>
         <div className="ev-pag-resumo ev-pag-valor-receber"><span>Valor a receber</span><strong>{dinheiroCentavos(totalPagarCentavos)}</strong></div>
-        <div className="ev-pag-totais"><div><span>Total recebido</span><strong>{dinheiroCentavos(pagoCentavos)}</strong></div>{restanteCentavos>0&&<div className="ev-pag-restante"><span>Restante</span><strong>{dinheiroCentavos(restanteCentavos)}</strong></div>}{trocoCentavos>0&&<div className="ev-pag-troco"><span>TROCO</span><strong>{dinheiroCentavos(trocoCentavos)}</strong></div>}</div>
+        <div className="ev-pag-totais"><div><span>Total informado</span><strong>{dinheiroCentavos(pagoCentavos)}</strong></div>{restanteCentavos>0&&<div className="ev-pag-restante"><span>Restante</span><strong>{dinheiroCentavos(restanteCentavos)}</strong></div>}{trocoCentavos>0&&<div className="ev-pag-troco"><span>TROCO</span><strong>{dinheiroCentavos(trocoCentavos)}</strong></div>}</div>
 </div></div>
         {!valoresValidos&&<p className="ev-pag-erro" role="alert">Use valores com até duas casas decimais.</p>}
         {pagamentosNaoDinheiro>totalPagarCentavos&&<p className="ev-pag-erro" role="alert">PIX e cartão não podem ultrapassar o total a pagar.</p>}
@@ -2422,16 +2451,38 @@ export default function PDV() {
         </div>
       </section>
     </div>}
+
+    {parcelar&&<div style={{position:"fixed",inset:0,zIndex:100003,background:"#071a35aa",display:"grid",placeItems:"center",padding:16}}>
+      <section role="dialog" aria-modal="true" aria-labelledby="ev-parcelamento-titulo" style={{background:"white",color:"#17263b",borderRadius:14,width:"min(500px,100%)",overflow:"hidden",boxShadow:"0 18px 60px #071a3540"}} onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setParcelar(false);cancelarClienteCrediario();}}}>
+        <header style={{background:"#112e59",color:"white",padding:"12px 18px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:12}}>
+          <strong id="ev-parcelamento-titulo" style={{fontSize:18}}>Parcelamento do crediário</strong>
+          <button type="button" aria-label="Fechar" onClick={()=>{setParcelar(false);cancelarClienteCrediario();}} style={{background:"#ffffff14",color:"white",border:"1px solid #ffffff45",borderRadius:8,width:34,height:34,fontSize:23,cursor:"pointer"}}>×</button>
+        </header>
+        <form style={{padding:20,display:"grid",gap:16}} onSubmit={e=>{e.preventDefault();if(!vencimentoCrediario||!Number.isInteger(numeroParcelas)||numeroParcelas<1||numeroParcelas>60)return;setParcelar(false);focarPagamento("crediario");}}>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:14}}>
+            <label style={{display:"grid",gap:6,fontSize:14,fontWeight:700}}>Primeiro vencimento<input autoFocus required type="date" value={vencimentoCrediario} onChange={e=>setVencimentoCrediario(e.target.value)} style={{width:"100%",minWidth:0,boxSizing:"border-box",height:44,border:"1px solid #b9c7d8",borderRadius:8,padding:"0 10px",background:"white",color:"#17263b",fontSize:16}}/></label>
+            <label style={{display:"grid",gap:6,fontSize:14,fontWeight:700}}>Quantidade de parcelas<input required type="number" min={1} max={60} step={1} value={numeroParcelas||""} onChange={e=>setNumeroParcelas(Number(e.target.value))} style={{width:"100%",minWidth:0,boxSizing:"border-box",height:44,border:"1px solid #b9c7d8",borderRadius:8,padding:"0 10px",background:"white",color:"#17263b",fontSize:16}}/></label>
+          </div>
+          <div style={{background:"#edf3fb",border:"1px solid #d5e0ef",borderRadius:9,padding:"12px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}><div><small style={{display:"block",fontSize:12,color:"#43566e"}}>Total a prazo</small><strong style={{fontSize:22,color:"#112e59"}}>{dinheiro(centavos(crediario)/100)}</strong></div><div style={{textAlign:"right"}}><small style={{display:"block",fontSize:12,color:"#43566e"}}>Parcela aproximada</small><strong style={{fontSize:18,color:"#112e59"}}>{numeroParcelas>0?dinheiro(centavos(crediario)/100/numeroParcelas):"—"}</strong></div></div>
+          <div style={{fontSize:13,lineHeight:1.5,color:"#43566e"}}><strong>Vencimento mensal • Sem juros de parcelamento</strong><br/>Em atraso: multa única de 2% e juros de mora de 1% ao mês.</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+            <button type="button" onClick={()=>{setParcelar(false);cancelarClienteCrediario();}} style={{height:44,border:0,borderRadius:8,background:"#fce3e3",color:"#991b1b",fontWeight:700,cursor:"pointer"}}>Cancelar (Esc)</button>
+            <button type="submit" disabled={!vencimentoCrediario||!Number.isInteger(numeroParcelas)||numeroParcelas<1||numeroParcelas>60} style={{height:44,border:0,borderRadius:8,background:"#166534",color:"white",fontWeight:700,cursor:!vencimentoCrediario||!Number.isInteger(numeroParcelas)||numeroParcelas<1||numeroParcelas>60?"not-allowed":"pointer",opacity:!vencimentoCrediario||!Number.isInteger(numeroParcelas)||numeroParcelas<1||numeroParcelas>60?0.5:1}}>Confirmar (Enter)</button>
+          </div>
+        </form>
+      </section>
+    </div>}
+    {pedirClienteCrediario&&<div style={{position:"fixed",inset:0,zIndex:100002,background:"#071a35aa",display:"grid",placeItems:"center",padding:16}}><section role="dialog" aria-modal="true" aria-label="Identificação do cliente" style={{width:"min(460px,100%)",background:"white",borderRadius:12,overflow:"hidden",color:"#102c58"}}><header style={{background:"#102c58",color:"white",padding:16,fontWeight:700,display:"flex",justifyContent:"space-between",alignItems:"center"}}>Identificação do cliente<button type="button" aria-label="Fechar" onClick={cancelarClienteCrediario} style={{background:"transparent",border:0,color:"white",fontSize:22,cursor:"pointer"}}>×</button></header><div style={{padding:20}}><p style={{fontWeight:700}}>É preciso indicar o cliente. Deseja informar o cliente agora?</p><div style={{display:"flex",gap:10,marginTop:20}}><button type="button" autoFocus onClick={()=>{setPedirClienteCrediario(false);setBuscaClienteCrediario(true);void abrirPesquisaCliente("clientes");}} style={{flex:1,padding:12,border:0,borderRadius:8,background:"#102c58",color:"white",cursor:"pointer",fontWeight:700}}>Sim</button><button type="button" onClick={cancelarClienteCrediario} style={{flex:1,padding:12,border:"1px solid #b9c7d8",borderRadius:8,background:"white",color:"#102c58",cursor:"pointer",fontWeight:700}}>Não</button></div></div></section></div>}
     {modalCliente&&<div className="ev-venda-overlay"><section className="ev-busca-rapida" role="dialog" aria-modal="true" aria-label="Busca rápida de produtos e clientes" onKeyDown={e=>{if(e.key==="Enter"&&abaBuscaRapida==="produtos"&&!(e.target as HTMLElement).closest("button")){e.preventDefault();confirmarProdutoBuscaRapida();}}}>
-      <header className="ev-rapida-titulo"><strong>Busca Rápida</strong><button type="button" onClick={()=>setModalCliente(false)} aria-label="Fechar busca">×</button></header>
-      <nav className="ev-rapida-abas"><button type="button" className={abaBuscaRapida==="produtos"?"ativo":""} onClick={()=>{setAbaBuscaRapida("produtos");setIndiceRapido(0)}}>▥ Produtos (F2)</button><button type="button" className={abaBuscaRapida==="clientes"?"ativo":""} onClick={()=>{setAbaBuscaRapida("clientes");setIndiceRapido(0)}}>♙ Clientes (F3)</button><label>Ordenação <select value={ordemRapida} onChange={e=>setOrdemRapida(e.target.value)}><option value="nome">por NOME</option><option value="codigo">por CÓDIGO</option></select></label></nav>
-      <div className="ev-rapida-filtros"><label>{abaBuscaRapida==="produtos"?"Digite a descrição ou código do produto":"Digite o nome ou documento do cliente"}<input key={abaBuscaRapida} autoFocus value={buscaRapida} onChange={e=>{setBuscaRapida(e.target.value);setIndiceRapido(0)}} placeholder={abaBuscaRapida==="produtos"?"Descrição, código interno ou código de barras":"Nome, código, CPF/CNPJ, telefone ou e-mail"} onKeyDown={e=>{if(e.key==="ArrowDown"){e.preventDefault();setIndiceRapido(i=>i+1)}if(e.key==="ArrowUp"){e.preventDefault();setIndiceRapido(i=>Math.max(0,i-1))}if(e.key==="Enter"&&abaBuscaRapida==="produtos"){e.preventDefault();confirmarProdutoBuscaRapida();}}}/></label></div>
+      <header className="ev-rapida-titulo"><strong>Busca Rápida</strong><button type="button" onClick={fecharBuscaRapida} aria-label="Fechar busca">×</button></header>
+      <nav className="ev-rapida-abas"><button type="button" disabled={buscaClienteCrediario} className={abaBuscaRapida==="produtos"?"ativo":""} onClick={()=>{setAbaBuscaRapida("produtos");setIndiceRapido(0)}}>▥ Produtos (F2)</button><button type="button" className={abaBuscaRapida==="clientes"?"ativo":""} onClick={()=>{setAbaBuscaRapida("clientes");setIndiceRapido(0)}}>♙ Clientes (F3)</button><label>Ordenação <select value={ordemRapida} onChange={e=>setOrdemRapida(e.target.value)}><option value="nome">por NOME</option><option value="codigo">por CÓDIGO</option></select></label></nav>
+      <div className="ev-rapida-filtros"><label>{abaBuscaRapida==="produtos"?"Digite a descrição ou código do produto":"Digite o nome ou documento do cliente"}<input key={abaBuscaRapida} autoFocus value={buscaRapida} onChange={e=>{setBuscaRapida(e.target.value);setIndiceRapido(0)}} placeholder={abaBuscaRapida==="produtos"?"Descrição, código interno ou código de barras":"Nome, código, CPF/CNPJ, telefone ou e-mail"} onKeyDown={e=>{if(e.key==="ArrowDown"){e.preventDefault();setIndiceRapido(i=>i+1)}if(e.key==="ArrowUp"){e.preventDefault();setIndiceRapido(i=>Math.max(0,i-1))}if(e.key==="Enter"){e.preventDefault();if(abaBuscaRapida==="produtos")confirmarProdutoBuscaRapida();else {const c=clientesRapidos[Math.min(indiceRapido,clientesRapidos.length-1)];if(c)escolherClienteRapido(c);}}}}/></label></div>
       <div className="ev-rapida-resultados">{abaBuscaRapida==="produtos" ? <>
         <div className="ev-rapida-colunas" aria-hidden="true"><span>EAN</span><span>DESCRIÇÃO DO PRODUTO</span><span>ESTOQUE</span><span>CUSTO UNIT.</span><span>PREÇO DE VENDA</span></div>
         {produtosRapidos.map((p,i)=><button type="button" key={p.id} className={"ev-rapida-produto-linha "+(i===indiceRapido?"ativo":"")} aria-selected={i===indiceRapido} onClick={()=>setIndiceRapido(i)} onDoubleClick={()=>{setIndiceRapido(i);prepararProduto(p);setModalCliente(false);}} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();prepararProduto(p);setModalCliente(false);}if(e.key==="ArrowDown"){e.preventDefault();e.stopPropagation();setIndiceRapido(Math.min(i+1,produtosRapidos.length-1));}if(e.key==="ArrowUp"){e.preventDefault();e.stopPropagation();setIndiceRapido(Math.max(0,i-1));}}}><span title={p.codigo_barras||""}>{p.codigo_barras||"—"}</span><span title={p.descricao}>{p.descricao}<small>Cód. {p.codigo}</small></span><span>{Number(p.estoque_atual).toLocaleString("pt-BR")}</span><span>{p.preco_custo==null?"—":dinheiro(Number(p.preco_custo))}</span><strong>{dinheiro(Number(p.preco_venda))}</strong></button>)}
         {!produtosRapidos.length&&<p>Nenhum produto encontrado.</p>}
-      </> : <>{erroCliente&&<p role="alert">{erroCliente}</p>}{carregandoClientes?<p>Carregando clientes...</p>:clientesRapidos.map((c,i)=><button type="button" key={String(c.id||i)} className={i===indiceRapido?"ativo":""} onMouseEnter={()=>setIndiceRapido(i)} onFocus={()=>setIndiceRapido(i)} onClick={()=>{setClienteSelecionado(c);setClienteBusca(nomeCliente(c));setModalCliente(false)}}><span>{nomeCliente(c)}<small>{identificacaoCliente(c)} • {String(c.telefone||c.celular||"")}</small></span><strong>{String(c.codigo||"")}</strong></button>)}{!carregandoClientes&&!clientes.length&&!erroCliente&&<p>Nenhum cliente encontrado.</p>}</>}</div>
-      <footer className="ev-rapida-rodape"><strong>{abaBuscaRapida==="produtos"?"Produtos":"Clientes"} cadastrados: {abaBuscaRapida==="produtos"?produtos.length:clientes.length}</strong><div className="ev-rapida-acoes"><button type="button" className="ev-rapida-cadastrar" onClick={()=>setCadastroRapido(abaBuscaRapida==="produtos"?"produto":"cliente")}>＋ Cadastrar {abaBuscaRapida==="produtos"?"produto":"cliente"} (F5)</button><button type="button" disabled={abaBuscaRapida==="produtos"?!produtosRapidos[indiceRapido]:!clientesRapidos[indiceRapido]} onClick={editarCadastroRapido}>✎ Editar (F4)</button><button type="button" onClick={()=>setModalCliente(false)}>Fechar (Esc)</button></div></footer>
+      </> : <>{erroCliente&&<p role="alert">{erroCliente}</p>}{carregandoClientes?<p>Carregando clientes...</p>:clientesRapidos.map((c,i)=><button type="button" key={String(c.id||i)} className={i===indiceRapido?"ativo":""} onMouseEnter={()=>setIndiceRapido(i)} onFocus={()=>setIndiceRapido(i)} onClick={()=>escolherClienteRapido(c)}><span>{nomeCliente(c)}<small>{identificacaoCliente(c)} • {String(c.telefone||c.celular||"")}</small></span><strong>{String(c.codigo||"")}</strong></button>)}{!carregandoClientes&&!clientes.length&&!erroCliente&&<p>Nenhum cliente encontrado.</p>}</>}</div>
+      <footer className="ev-rapida-rodape"><strong>{abaBuscaRapida==="produtos"?"Produtos":"Clientes"} cadastrados: {abaBuscaRapida==="produtos"?produtos.length:clientes.length}</strong><div className="ev-rapida-acoes"><button type="button" className="ev-rapida-cadastrar" onClick={()=>setCadastroRapido(abaBuscaRapida==="produtos"?"produto":"cliente")}>＋ Cadastrar {abaBuscaRapida==="produtos"?"produto":"cliente"} (F5)</button><button type="button" disabled={abaBuscaRapida==="produtos"?!produtosRapidos[indiceRapido]:!clientesRapidos[indiceRapido]} onClick={editarCadastroRapido}>✎ Editar (F4)</button><button type="button" onClick={fecharBuscaRapida}>Fechar (Esc)</button></div></footer>
     </section></div>}
     {cadastroRapido==="produto"&&<ProdutoCadastroRapido produtoId={editarRapidoId} empresaId={empresaId} onClose={()=>setCadastroRapido(null)} onSaved={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}}/>}
     {cadastroRapido==="cliente"&&<ClientesModal empresaId={empresaId} iniciarNovo={!editarRapidoId} editarId={editarRapidoId} onClose={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}} onSaved={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}}/>}

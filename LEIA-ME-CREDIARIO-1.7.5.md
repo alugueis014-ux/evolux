@@ -1,0 +1,5 @@
+# EVOLUX 1.7.5 — atualização de teste
+Sobrepor os arquivos na pasta do projeto. Não inclui credenciais.
+SQL: primeiro o SQL anterior de crediário (se ainda não executado), depois Financeiro - Parcelamento e recebimentos do crediario.sql, em ambiente de teste. Executar npm run build.
+Parcelas mensais, primeira data +30 dias, sem juros de parcelamento. Encargos fixos de teste: multa 2%, mora 1% ao mês. O cálculo atual usa principal original e precisa de revisão para amortizações parciais. Comprovante de venda no botão de impressão existente (80 mm), com assinatura; extrato e recibo de recebimento também 80 mm. Não há impressão silenciosa automática.
+Recebimento está bloqueado no servidor por padrão: as funções SQL reais de fechamento de caixa não estão no projeto. Não habilitar EVOLUX_CREDIARIO_RECEBIMENTO_VALIDADO antes de integrar e testar fechamento e financeiro. Execute o SQL de diagnóstico somente leitura e envie o resultado. Ainda não implementados: isenção de encargos, configuração por empresa, estorno, segunda via completa, seleção de múltiplas parcelas e intervalos personalizados. Não publicar em produção sem validação.

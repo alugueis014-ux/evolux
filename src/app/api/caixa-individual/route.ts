@@ -14,6 +14,11 @@ function somarTrocas(totais:{dinheiro:number;pix:number;cartao_sem_modalidade:nu
  totais.dinheiro+=dinheiro;totais.pix+=pix;totais.cartao_sem_modalidade+=cartao;
  return dinheiro+pix+cartao;
 }
+function somarCrediario(totais:{dinheiro:number;pix:number;cartao_sem_modalidade:number}, resumo:Record<string,unknown>){
+ const c=(k:string)=>{const v=Number(resumo[k]);if(resumo[k]==null||!Number.isFinite(v)||v<0)throw new Error('Resumo de crediário indisponível: '+k);return Math.round(v*100);};
+ const d=c('crediario_dinheiro'),p=c('crediario_pix'),a=c('crediario_cartao');
+ totais.dinheiro+=d;totais.pix+=p;totais.cartao_sem_modalidade+=a;return d+p+a;
+}
 async function handle(req:NextRequest,method:'GET'|'POST'){
  try{
   const c=await company(req);if(!c)return fail('Sessão Supabase inválida',401);
@@ -65,8 +70,11 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    for(let i=0;i<vendas.length;i+=100){const ids=vendas.slice(i,i+100).map(v=>String(v.id));for(let offset=0;;offset+=500){const p=await admin.from('venda_pagamentos').select('id,venda_id,forma,valor,modalidade,bandeira,parcelas').in('venda_id',ids).order('id').range(offset,offset+499);if(p.error)throw new Error(p.error.message);for(const x of p.data||[]){const k=x.forma==='dinheiro'?'dinheiro':x.forma==='pix'?'pix':x.forma==='cartao'?(x.modalidade==='credito'?'credito':x.modalidade==='debito'?'debito':'cartao_sem_modalidade'):'outros';totais[k]+=Math.round(Number(x.valor)*100);const lista=pagamentos.get(x.venda_id)||[];lista.push(x);pagamentos.set(x.venda_id,lista);}if((p.data||[]).length<500)break;}}
    totais.dinheiro=0;
    for(const v of vendas){const id=String(v.id);const liquidos=pagamentosLiquidos(pagamentos.get(id)||[],v);pagamentos.set(id,liquidos);totais.dinheiro+=liquidos.filter(p=>p.forma==='dinheiro').reduce((a,p)=>a+Math.round(Number(p.valor)*100),0);}
+   const aPrazo=[...pagamentos.values()].flat().filter(p=>p.forma==='crediario').reduce((a,p)=>a+Math.round(Number(p.valor)*100),0);
+   totais.outros-=aPrazo;
    const totalTrocas=somarTrocas(totais,r.data);
-   return NextResponse.json({turno:t.data,resumo:r.data,totais:Object.fromEntries(Object.entries(totais).map(([k,v])=>[k,v/100])),total_vendas:vendas.reduce((a,v)=>a+Math.round(Number(v.total)*100),0)/100,total_recebimentos:(vendas.reduce((a,v)=>a+Math.round(Number(v.total)*100),0)+totalTrocas)/100,vendas:vendas.sort((a,b)=>String(b.criada_em).localeCompare(String(a.criada_em))).map(v=>({...v,pagamentos:pagamentos.get(String(v.id))||[]}))},{headers});
+   const totalCred=somarCrediario(totais,r.data);
+   return NextResponse.json({turno:t.data,resumo:r.data,totais:Object.fromEntries(Object.entries(totais).map(([k,v])=>[k,v/100])),total_vendas:vendas.reduce((a,v)=>a+Math.round(Number(v.total)*100),0)/100,total_recebimentos:(vendas.reduce((a,v)=>a+Math.round(Number(v.total)*100),0)+totalTrocas+totalCred-aPrazo)/100,vendas:vendas.sort((a,b)=>String(b.criada_em).localeCompare(String(a.criada_em))).map(v=>({...v,pagamentos:pagamentos.get(String(v.id))||[]}))},{headers});
   }
   if(action==='estornos'||action==='confirmar_estorno'){
    if(f.papel!=='administrador')return fail('Acesso restrito à administração',403);
@@ -198,8 +206,11 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    for(const v of vendas){const id=String(v.id);const liquidos=pagamentosLiquidos(pagamentos.get(id)||[],v);pagamentos.set(id,liquidos);totais.dinheiro+=liquidos.filter(p=>p.forma==='dinheiro').reduce((a,p)=>a+Math.round(Number(p.valor)*100),0);}
    const total=vendas.reduce((a,v)=>a+Math.round(Number(v.total)*100),0);
    if(Object.values(totais).reduce((a,v)=>a+v,0)!==total)return fail('Pagamentos não conferem com as vendas do turno.',409);
+   const aPrazo=[...pagamentos.values()].flat().filter(p=>p.forma==='crediario').reduce((a,p)=>a+Math.round(Number(p.valor)*100),0);
+   totais.outros-=aPrazo;
    const totalTrocas=somarTrocas(totais,resumo);
-   return NextResponse.json({turno,contagem,resumo,empresa:emp.data,totais_vendas:Object.fromEntries(Object.entries(totais).map(([k,v])=>[k,v/100])),total_vendas:total/100,total_recebimentos:(total+totalTrocas)/100,
+   const totalCred=somarCrediario(totais,resumo);
+   return NextResponse.json({turno,contagem,resumo,empresa:emp.data,totais_vendas:Object.fromEntries(Object.entries(totais).map(([k,v])=>[k,v/100])),total_vendas:total/100,total_recebimentos:(total+totalTrocas+totalCred-aPrazo)/100,
     operador_nome:nomes.get(turno.funcionario_id)||'Operador não identificado',aprovador_nome:nomes.get(contagem.supervisor_funcionario_id)||'Administrador'},{headers});
    }
    return NextResponse.json({turno,contagem,resumo,empresa:emp.data,

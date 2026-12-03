@@ -16,6 +16,7 @@ const RelatoriosGerenciais = dynamic(() => import("./RelatoriosGerenciais"));
 const RelatorioVendas = dynamic(() => import("./RelatorioVendas"));
 import RecuperacoesPainel from "./RecuperacoesPainel";
 const Bancos = dynamic(() => import("./Bancos"));
+const Crediario = dynamic(() => import("./Crediario"));
 const Boletos = dynamic(() => import("./Boletos"));
 const HistoricoAcessos = dynamic(() => import("./HistoricoAcessos"));
 const FinanceiroModal = dynamic(() => import("./FinanceiroModal"));
@@ -139,6 +140,7 @@ export default function Dashboard() {
   const [relatorioCarregando,setRelatorioCarregando]=useState(false);
   const [kpis,setKpis]=useState<{vendas:number;recebimentos:number|null;estoque:number;produtos:number;pendentes:number|null;vencidos:number|null;alertas:number|null;recentes:{id:string;numero:number;total:number;criada_em:string}[]}|null>(null);
   const [erroKpis,setErroKpis]=useState("");
+  const [crediarioAberto,setCrediarioAberto]=useState(false);
   const [boletosAberto,setBoletosAberto]=useState("");
   const [bancosAberto,setBancosAberto]=useState(false);
   const [backupAberto,setBackupAberto]=useState(false);
@@ -365,17 +367,17 @@ export default function Dashboard() {
       const {data:{session}}=await supabase.auth.getSession();
       if(!session){window.location.replace('/');return;}
       const individual=await fetchGuia('/api/funcionarios/validar',{headers:{Authorization:`Bearer ${session.access_token}`}});
-      if(!individual.ok){window.location.replace('/');return;}
-      const identidade=await individual.json();if(identidade.papel!=='administrador'){window.location.replace('/pdv');return;}
+      if(!individual.ok){window.location.replace('/selecionar-usuario');return;}
+      const identidade=await individual.json();if(identidade.funcionarioId!==sessionStorage.getItem('evolux_funcionario_validado')||identidade.empresaId!==sessionStorage.getItem('evolux_empresa_selecionada')){window.location.replace('/selecionar-usuario');return;}if(identidade.papel!=='administrador'){window.location.replace('/pdv');return;}
       const { data: { user }, error } = await supabase.auth.getUser();
       if (!ativo) return;
       if (error || !user) { window.location.replace("/"); return; }
-      const {data: acesso}=await supabase.from("empresa_usuarios").select("papel").eq("usuario_id",user.id).limit(1).maybeSingle();
+      const {data: acesso}=await supabase.from("empresa_usuarios").select("papel").eq("usuario_id",user.id).eq("empresa_id",identidade.empresaId).maybeSingle();
       if(acesso?.papel!=="administrador") {window.location.replace("/pdv");return;}
       const {data: perfil}=await supabase.from("evolux_usuarios_acesso").select("ativo").eq("usuario_id",user.id).maybeSingle();
-      if(perfil?.ativo===false){await supabase.auth.signOut();window.location.replace("/");return;}
-      setUsuario(String(user.user_metadata?.nome || user.email || "Usuário"));
-      const { data: vinculos, error: ve } = await supabase.from("empresa_usuarios").select("empresa_id").eq("usuario_id", user.id).limit(1);
+      if(perfil?.ativo===false){await supabase.auth.signOut({scope:"local"});window.location.replace("/");return;}
+      setUsuario(String(identidade.nome));
+      const { data: vinculos, error: ve } = await supabase.from("empresa_usuarios").select("empresa_id").eq("usuario_id", user.id).eq("empresa_id",identidade.empresaId).limit(1);
       if (!ativo) return;
       if (ve || !vinculos?.length) { setErro("Nenhuma empresa vinculada."); setLoading(false); return; }
       const { data: empresa, error: ee } = await supabase.from("empresas").select("razao_social,nome_fantasia,cep,logradouro,numero,bairro,cidade,uf").eq("id", vinculos[0].empresa_id).single();
@@ -577,8 +579,9 @@ export default function Dashboard() {
     setAviso("");
     try {
       // A rota DELETE foi implementada em /api/funcionarios/validar.
+      if (!supabase) throw new Error("Conexão com o Supabase indisponível.");
       const resposta = await fetchGuia("/api/funcionarios/validar", {
-        method: "DELETE",
+        method: "DELETE", headers:{Authorization:`Bearer ${(await supabase.auth.getSession()).data.session?.access_token||""}`},
         credentials: "same-origin",
         cache: "no-store",
       });
@@ -595,8 +598,9 @@ export default function Dashboard() {
     if (saindo) return;
     setSaindo(true);
     try {
+      if (!supabase) throw new Error("Conexão com o Supabase indisponível.");
       const resposta = await fetchGuia("/api/funcionarios/validar", {
-        method: "DELETE", credentials: "same-origin", cache: "no-store",
+        method: "DELETE", headers:{Authorization:`Bearer ${(await supabase.auth.getSession()).data.session?.access_token||""}`}, credentials: "same-origin", cache: "no-store",
       });
       if (!resposta.ok) throw new Error("Não foi possível encerrar a sessão do funcionário.");
     } catch {
@@ -683,6 +687,7 @@ export default function Dashboard() {
         {pagamentosAberto && <FormasPagamentoModal onClose={() => setPagamentosAberto(false)} />}
     {vendasLancamento&&<VendasLancamento modo={vendasLancamento} fechar={()=>setVendasLancamento("")} token={tokenGestao} empresaId={empresaId||""}/>}
     {bancosAberto&&<Bancos fechar={()=>setBancosAberto(false)} token={tokenGestao}/>}
+    {crediarioAberto&&<Crediario fechar={()=>setCrediarioAberto(false)} token={tokenGestao}/>}
     {boletosAberto&&<Boletos fechar={()=>setBoletosAberto("")} token={tokenGestao} alertas={boletosAberto==="alertas"}/>}
     {backupAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!backupOcupado)setBackupAberto(false)}}><section className="ev-backup-compact" role="dialog" aria-modal="true" aria-labelledby="ev-backup-title" style={{width:"min(740px,100%)",maxHeight:"90vh",overflowY:"auto",background:"#fff",borderRadius:16,boxShadow:"0 22px 65px #05143038",color:"#112c54"}}>
       <header style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"10px 16px",background:"#0b2454",color:"#fff"}}><h2 id="ev-backup-title" style={{margin:0,fontSize:20,fontWeight:600,display:"flex",alignItems:"center",gap:10}}><Icon name="cloud" size={24}/> Backup</h2><button type="button" aria-label="Fechar" disabled={backupOcupado} onClick={()=>setBackupAberto(false)} style={{width:34,height:34,border:"1px solid #ffffff44",borderRadius:8,background:"#ffffff1c",color:"#fff",fontSize:23,cursor:backupOcupado?"not-allowed":"pointer"}}>×</button></header>
@@ -694,7 +699,7 @@ export default function Dashboard() {
       <footer style={{display:"flex",justifyContent:"flex-end",flexWrap:"wrap",gap:10,padding:"8px 12px",background:"#f8fafc",borderTop:"1px solid #dbe4ef"}}><button type="button" disabled={backupOcupado} onClick={()=>setBackupAberto(false)} style={{padding:"8px 12px",border:"1px solid #cbd5e1",borderRadius:8,background:"#fff",color:"#112c54",fontWeight:600,cursor:backupOcupado?"not-allowed":"pointer"}}>Fechar (ESC)</button><button type="button" disabled={backupOcupado} onClick={()=>void exportarBackup()} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",border:0,borderRadius:8,background:"#0b2454",color:"#fff",fontWeight:600,opacity:backupOcupado ? 0.65 : 1,cursor:backupOcupado?"not-allowed":"pointer"}}><Icon name="cloud" size={18}/>{backupOcupado?"Exportando…":"Gerar e baixar exportação"}</button></footer>
     </section></div>}
     {livroAberto && <FinanceiroModal onClose={() => setLivroAberto(false)} />}
-    {financeiroAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setFinanceiroAberto(false)}}><section className="ev-product-window" role="dialog" aria-modal="true" aria-label="Financeiro" style={{width:"min(620px,95vw)",background:"white",borderRadius:14,overflow:"hidden"}}><div className="ev-product-heading"><h2>Financeiro</h2><button onClick={()=>setFinanceiroAberto(false)} aria-label="Fechar">×</button></div><div style={{padding:20,display:"grid",gap:12}}>{[["Contas a pagar","Cadastrar, consultar, baixar e estornar contas","todos"],["Alertas de vencimento","Consultar boletos vencidos e próximos do vencimento","alertas"]].map(([titulo,descricao,tipo])=><button key={tipo} onClick={()=>{setFinanceiroAberto(false);setBoletosAberto(tipo)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>{titulo}</strong><div style={{marginTop:5,fontSize:12}}>{descricao}</div></button>)}<button onClick={()=>{setFinanceiroAberto(false);setBancosAberto(true)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Bancos e movimentações</strong></button><button onClick={()=>abrirJanela("despesas")} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Categorias de despesas</strong></button><p style={{fontSize:12,color:"#64748b"}}>Contas a receber e fluxo de caixa ainda não disponíveis.</p></div></section></div>}
+    {financeiroAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setFinanceiroAberto(false)}}><section className="ev-product-window" role="dialog" aria-modal="true" aria-label="Financeiro" style={{width:"min(620px,95vw)",background:"white",borderRadius:14,overflow:"hidden"}}><div className="ev-product-heading"><h2>Financeiro</h2><button onClick={()=>setFinanceiroAberto(false)} aria-label="Fechar">×</button></div><div style={{padding:20,display:"grid",gap:12}}>{[["Contas a pagar","Cadastrar, consultar, baixar e estornar contas","todos"],["Alertas de vencimento","Consultar boletos vencidos e próximos do vencimento","alertas"]].map(([titulo,descricao,tipo])=><button key={tipo} onClick={()=>{setFinanceiroAberto(false);setBoletosAberto(tipo)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>{titulo}</strong><div style={{marginTop:5,fontSize:12}}>{descricao}</div></button>)}<button onClick={()=>{setFinanceiroAberto(false);setBancosAberto(true)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Bancos e movimentações</strong></button><button onClick={()=>abrirJanela("despesas")} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Categorias de despesas</strong></button><button onClick={()=>{setFinanceiroAberto(false);setCrediarioAberto(true)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Crediário — Contas a receber</strong></button></div></section></div>}
     {usuariosAberto && <UsuariosModal empresaId={empresaId} onClose={()=>setUsuariosAberto(false)}/>}
     {empresaAberta && <div className="ev-product-overlay ev-empresa-overlay" ><section className="ev-empresa-window" role="dialog" aria-modal="true" aria-label="Cadastro de Informações da Empresa"><CompletarCadastro embutido onClose={()=>setEmpresaAberta(false)}/></section></div>}
     {caixaAberto && <div className="ev-product-overlay ev-caixa-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setCaixaAberto(false)}}>
@@ -751,7 +756,7 @@ export default function Dashboard() {
         <div className="ev-product-actions"><span className="ev-form-hint">O estoque é atualizado automaticamente após cada movimentação.</span><button type="button" onClick={() => setHistoricoAberto(false)}>Fechar</button></div>
       </section>
     </div>}
-    {clientesAberto && <ClientesModal empresaId={empresaId} onClose={()=>setClientesAberto(false)} />}
+    {clientesAberto && <ClientesModal empresaId={empresaId} onClose={()=>setClientesAberto(false)} onCrediario={()=>{setClientesAberto(false);setCrediarioAberto(true);}} />}
     {fornecedoresAberto && <FornecedoresModal empresaId={empresaId} onClose={() => setFornecedoresAberto(false)} />}
     {despesasAberto && <DespesasModal empresaId={empresaId} onClose={() => setDespesasAberto(false)} />}
     {menuNotasAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setMenuNotasAberto(false)}}><section className="ev-notas-menu" role="dialog" aria-modal="true" aria-label="Notas fiscais"><div className="ev-notas-menu-head"><strong>Notas Fiscais</strong><button type="button" onClick={()=>setMenuNotasAberto(false)} aria-label="Fechar">×</button></div><p>Escolha o que deseja fazer.</p><button type="button" onClick={()=>{abrirJanela("xml")}}>Importar XML de entrada</button><button type="button" onClick={()=>{abrirJanela("entradas")}}>Consultar notas de entrada</button></section></div>}

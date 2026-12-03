@@ -1,10 +1,10 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {company} from '@/lib/funcionarios-server';
-import {definirCookieFuncionario,emitirSessaoFuncionario,limparCookieFuncionario,cookieDaGuia,validarSessaoFuncionario,lerSessaoFuncionario} from '@/lib/sessao-funcionario';
+import {definirCookieFuncionario,emitirSessaoFuncionario,limparCookieFuncionario,cookieDaGuia,validarSessaoFuncionario,lerSessaoFuncionario,lerDispositivo,tokenDispositivo,COOKIE_DISPOSITIVO,idSessaoAuth} from '@/lib/sessao-funcionario';
 
 export async function POST(req:NextRequest){
  try{
-  if(!cookieDaGuia(req))return NextResponse.json({error:"Guia inválida"},{status:400});
+  if(!cookieDaGuia(req)||!idSessaoAuth(req))return NextResponse.json({error:"Guia inválida"},{status:400});
   const c=await company(req);
   if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
   const body=await req.json();
@@ -20,18 +20,19 @@ export async function POST(req:NextRequest){
   const {data:funcionario,error:erroFuncionario}=await c.admin.from('evolux_funcionarios')
    .select('id,papel,ativo,nome').eq('empresa_id',empresaId).eq('id',id).maybeSingle();
   if(erroFuncionario||!funcionario?.ativo||funcionario.papel!==result.perfil)return NextResponse.json({error:'Funcionário não autorizado'},{status:403});
-  const anterior=req.cookies.get('evolux_admin_dispositivo')?.value;
+  const anterior=lerDispositivo(req);
   if(anterior){const r=await c.admin.from('evolux_dispositivos').delete().eq('id',anterior).eq('usuario_auth_id',c.user.id);if(r.error)return NextResponse.json({error:'Falha ao revogar dispositivo anterior'},{status:500});}
   let dispositivo:string|undefined;
   const response=NextResponse.json({ok:true,papel:funcionario.papel});
   response.cookies.delete('evolux_admin_dispositivo');
+  response.cookies.delete(COOKIE_DISPOSITIVO);
   if(body.manter===true&&funcionario.papel==='administrador'){
    const r=await c.admin.from('evolux_dispositivos').insert({empresa_id:empresaId,funcionario_id:id,usuario_auth_id:c.user.id,expira_em:new Date(Date.now()+30*86400000).toISOString()}).select('id').single();
    if(r.error)return NextResponse.json({error:'Não foi possível registrar dispositivo'},{status:500});
    dispositivo=r.data.id;
-   response.cookies.set('evolux_admin_dispositivo',dispositivo!,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:30*86400});
+   response.cookies.set(COOKIE_DISPOSITIVO,tokenDispositivo(req,dispositivo!),{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:30*86400});
   }
-  const token=emitirSessaoFuncionario(empresaId,id,c.user.id,dispositivo);
+  const token=emitirSessaoFuncionario(req,empresaId,id,c.user.id,dispositivo);
   const registro=await c.admin.from('evolux_historico_acessos').insert({empresa_id:empresaId,funcionario_id:id,nome:funcionario.nome,papel:funcionario.papel});
   if(registro.error)console.error('Falha na auditoria de acesso',registro.error.code);
   definirCookieFuncionario(req,response,token);
@@ -41,10 +42,13 @@ export async function POST(req:NextRequest){
 
 // A troca de funcionário deve chamar DELETE antes de retornar à seleção de usuário.
 export async function DELETE(req:NextRequest){
+ const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
  const sessao=lerSessaoFuncionario(req);
- if(sessao?.dispositivo){const {clients}=await import("@/lib/funcionarios-server");const r=await clients().admin.from("evolux_dispositivos").delete().eq("id",sessao.dispositivo);if(r.error)return NextResponse.json({error:"Falha ao revogar dispositivo"},{status:500});}
+ if(sessao&&sessao.usuarioAuthId!==c.user.id)return NextResponse.json({error:'Sessão inválida'},{status:403});
+ if(sessao?.dispositivo){const {clients}=await import("@/lib/funcionarios-server");const r=await clients().admin.from("evolux_dispositivos").delete().eq("id",sessao.dispositivo).eq("usuario_auth_id",c.user.id);if(r.error)return NextResponse.json({error:"Falha ao revogar dispositivo"},{status:500});}
  const response=NextResponse.json({ok:true});
- if(sessao?.dispositivo)response.cookies.delete("evolux_admin_dispositivo");
+ if(sessao?.dispositivo&&lerDispositivo(req)===sessao.dispositivo)response.cookies.delete(COOKIE_DISPOSITIVO);
+ response.cookies.delete("evolux_admin_dispositivo");
  limparCookieFuncionario(req,response);
  return response;
 }
@@ -56,7 +60,7 @@ export async function GET(req:NextRequest){
   const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
   if(!f)return NextResponse.json({error:'Selecione o funcionário novamente'},{status:401});
   const response=NextResponse.json(f,{headers:{'Cache-Control':'no-store'}});
-  definirCookieFuncionario(req,response,emitirSessaoFuncionario(f.empresaId,f.funcionarioId,c.user.id,lerSessaoFuncionario(req)?.dispositivo));
+  definirCookieFuncionario(req,response,emitirSessaoFuncionario(req,f.empresaId,f.funcionarioId,c.user.id,lerSessaoFuncionario(req)?.dispositivo));
   return response;
  }catch{return NextResponse.json({error:'Falha ao validar sessão'},{status:500});}
 }
