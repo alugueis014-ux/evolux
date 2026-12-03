@@ -15,6 +15,7 @@ const VendasDia = dynamic(() => import("./VendasDia"));
 const RelatoriosGerenciais = dynamic(() => import("./RelatoriosGerenciais"));
 const RelatorioVendas = dynamic(() => import("./RelatorioVendas"));
 import RecuperacoesPainel from "./RecuperacoesPainel";
+const Bancos = dynamic(() => import("./Bancos"));
 const Boletos = dynamic(() => import("./Boletos"));
 const HistoricoAcessos = dynamic(() => import("./HistoricoAcessos"));
 const FinanceiroModal = dynamic(() => import("./FinanceiroModal"));
@@ -77,9 +78,22 @@ const menu: { label: string; icon: IconName; detail: string }[] = [
 ];
 
 type SolicitacaoRemota = {id:string;operador_id:string;operacao:string;referencia:string;expira_em:string;dados:{motivo?:string;pagamentos?:{forma:string;valor:number;modalidade?:string;bandeira?:string;parcelas?:number}[];itens?:{id:string;descricao:string;quantidade:number;preco:number;estoque?:number}[]}};
+function PushDispositivo(){
+ const [msg,setMsg]=useState('Ative neste dispositivo para receber avisos com o aplicativo fechado.');
+ const [busy,setBusy]=useState(false);
+ async function alterar(ativar:boolean){setBusy(true);try{
+  const token=(await supabase?.auth.getSession())?.data.session?.access_token;if(!token)throw Error('Sessão expirada');
+  async function api(body:object){const r=await fetchGuia('/api/push',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))throw Error('Instale o aplicativo em um navegador compatível.');
+  if(ativar&&await Notification.requestPermission()!=='granted')throw Error('Permissão não concedida');
+  const reg=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  if(ativar){const {chave}=await api({acao:'chave'});if(!chave)throw Error('Web Push ainda não configurado no servidor');const bytes=Uint8Array.from(atob(chave.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(chave.length/4)*4,'=')),c=>c.charCodeAt(0));sub??=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});await api({acao:'ativar',inscricao:sub.toJSON()});setMsg('Notificações ativadas neste dispositivo.');}
+  else{await api({acao:'desativar'});await sub?.unsubscribe();setMsg('Notificações desativadas.');}
+ }catch(e){setMsg(e instanceof Error?e.message:'Falha ao configurar notificações');}finally{setBusy(false);}}
+ return <div style={{padding:12,borderBottom:'1px solid #e2e8f0'}}><strong>Notificações no celular</strong><p style={{fontSize:13}}>{msg}</p><div style={{display:'flex',gap:8}}>{[true,false].map(v=><button key={String(v)} disabled={busy} onClick={()=>void alterar(v)} style={{background:v?'#0866D9':'#10264C',color:'white',border:0,borderRadius:8,padding:'10px 16px',cursor:busy?'not-allowed':'pointer'}}>{v?'Ativar':'Desativar'}</button>)}</div></div>;
+}
 function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque}:{alertas:number|null;onBoletos:()=>void;baixo:number|null;validade:number|null;onEstoque:(m:string)=>void}){
- const [permissao,setPermissao]=useState("");
- const [ultimo,setUltimo]=useState<string|null>(null);
  const [lista,setLista]=useState<SolicitacaoRemota[]>([]);
  const [aberta,setAberta]=useState(false);
  const [erro,setErro]=useState("");
@@ -91,8 +105,6 @@ function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque}:{alert
   const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha na consulta.");return d;
  }
  useEffect(()=>{let ativo=true;let consultando=false;async function consultar(){if(consultando||document.visibilityState!=="visible")return;consultando=true;try{const d=await api();if(ativo){setLista(d.solicitacoes||[]);setErro("");}}catch(e){if(ativo){setLista([]);setErro(e instanceof Error?e.message:"Falha na consulta.");}}finally{consultando=false;}}void consultar();const t=window.setInterval(()=>void consultar(),10000);document.addEventListener("visibilitychange",consultar);window.addEventListener("focus",consultar);return()=>{ativo=false;window.clearInterval(t);document.removeEventListener("visibilitychange",consultar);window.removeEventListener("focus",consultar);};},[]);
- useEffect(()=>{if(typeof Notification!=="undefined")setPermissao(Notification.permission)},[]);
- useEffect(()=>{const chave=lista.map(x=>x.id).sort().join(",")+":"+(alertas??0);if(ultimo===chave)return;setUltimo(chave);if(ultimo===null||permissao!=="granted"||(!lista.length&&!alertas))return;void navigator.serviceWorker?.getRegistration().then(r=>r?.showNotification("EVOLUX — Avisos",{body:"Existem pendências para conferir no sistema.",icon:"/icons/icon-192.png",tag:"evolux-pendencias"})).catch(console.error)},[lista,alertas,ultimo,permissao]);
  async function decidir(id:string,decisao:"aprovar"|"recusar"){
   if(ocupado)return;if(!window.confirm(decisao==="aprovar"?"Autorizar esta operação?":"Recusar esta solicitação?"))return;
   setOcupado(true);setErro("");try{await api({acao:"decidir",id,decisao});setLista(a=>a.filter(x=>x.id!==id));}catch(e){setErro(e instanceof Error?e.message:"Falha na decisão.");}finally{setOcupado(false);}
@@ -101,11 +113,11 @@ function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque}:{alert
  {aberta&&<div role="presentation" style={{position:"fixed",inset:0,zIndex:3000,background:"#07162f99",display:"grid",placeItems:"center",padding:12}}><section role="dialog" aria-modal="true" aria-label="Central de notificações" style={{background:"white",color:"#10234b",width:"min(680px,100%)",maxHeight:"90dvh",borderRadius:16,overflow:"auto"}}>
  <div style={{background:"#10264C",color:"white",padding:"16px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong style={{display:"flex",alignItems:"center",gap:10}}><Icon name="bell" size={22}/>Central de Notificações</strong><button type="button" aria-label="Fechar" onClick={()=>setAberta(false)} style={{background:"transparent",border:0,color:"white",fontSize:24,cursor:"pointer"}}>×</button></div>
  <div style={{padding:20,display:"grid",gap:12}}>
- <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",paddingBottom:12,borderBottom:"1px solid #e2e8f0"}}><div><strong>Notificações do dispositivo</strong><div style={{fontSize:13,color:"#64748b",marginTop:4}}>{permissao==="granted"?"Ativadas":permissao==="denied"?"Bloqueadas — libere nas configurações do navegador":permissao==="indisponível"?"Indisponíveis neste dispositivo":"Ainda não ativadas"}</div></div><button type="button" disabled={permissao==="granted"||permissao==="denied"||permissao==="indisponível"} onClick={async()=>{try{if(typeof Notification!=="undefined")setPermissao(await Notification.requestPermission());else setPermissao("indisponível")}catch{setPermissao("indisponível")}}} style={{background:permissao==="granted"?"#078443":"#0866D9",color:"white",border:0,borderRadius:8,padding:"10px 16px",cursor:permissao==="granted"||permissao==="denied"||permissao==="indisponível"?"not-allowed":"pointer"}}>{permissao==="granted"?"Ativadas":"Ativar"}</button></div>
+ <PushDispositivo/>
  {([
  {icon:"cart",cor:"#A66300",bg:"#FFF4DF",titulo:"Reposição de mercadorias",desc:"Produtos com estoque de 2 unidades ou menos",n:baixo,acao:()=>{setAberta(false);onEstoque("reposicao")}},
  {icon:"bell",cor:"#D32232",bg:"#FEE9E9",titulo:"Controle de validade",desc:"Lotes vencidos ou vencendo em até 30 dias",n:validade,acao:()=>{setAberta(false);onEstoque("validade")}},
- {icon:"file",cor:"#0866D9",bg:"#E8F1FF",titulo:"Boletos",desc:"Próximos do vencimento ou vencidos",n:alertas,acao:()=>{setAberta(false);onBoletos()}}
+ {icon:"file",cor:"#0866D9",bg:"#E8F1FF",titulo:"Contas a pagar",desc:"Próximos do vencimento ou vencidos",n:alertas,acao:()=>{setAberta(false);onBoletos()}}
  ] as const).map(p=><button key={p.titulo} type="button" onClick={p.acao} style={{display:"flex",alignItems:"center",gap:12,textAlign:"left",width:"100%",background:"white",color:"#10264C",border:"1px solid #dbe4f1",borderRadius:12,padding:12,cursor:"pointer"}}><span style={{display:"grid",placeItems:"center",width:44,height:44,flexShrink:0,background:p.bg,color:p.cor,borderRadius:10}}><Icon name={p.icon} size={24}/></span><span style={{flex:1,minWidth:0}}><strong>{p.titulo}</strong><span style={{display:"block",fontSize:13,color:"#64748b",marginTop:4}}>{p.desc}</span></span><strong style={{color:p.n?p.cor:"#64748b",fontSize:20}}>{p.n===null?"—":p.n.toLocaleString("pt-BR")}</strong><span aria-hidden="true" style={{color:"#64748b",fontSize:22}}>›</span></button>)}
  <div style={{display:"flex",alignItems:"center",gap:12,border:"1px solid #dbe4f1",borderRadius:12,padding:12}}><span style={{display:"grid",placeItems:"center",width:44,height:44,background:"#F0EBFF",color:"#7654C4",borderRadius:10}}><Icon name="users" size={24}/></span><div style={{flex:1}}><strong>Autorizações remotas</strong><div style={{fontSize:13,color:"#64748b",marginTop:4}}>Solicitações aguardando aprovação</div></div><strong style={{fontSize:20,color:lista.length?"#7654C4":"#64748b"}}>{erro?"—":lista.length}</strong></div>{erro&&<p role="alert" style={{color:"#b91c1c"}}>{erro}</p>}{!lista.length&&!erro&&<p>Nenhuma solicitação pendente.</p>}{lista.map(a=><article key={a.id} style={{border:"1px solid #dbe4f1",borderRadius:9,padding:12,marginBottom:12}}><strong>{a.operacao==="vender_sem_estoque"?"Venda com estoque insuficiente":a.operacao==="apagar_item"?"Excluir produto lançado":a.operacao==="cancelar_venda"?"Cancelar venda":a.operacao==="corrigir_pagamento"?"Alterar pagamento":"Cancelar lançamento"}</strong><p>Operador: {a.operador_id}</p>{a.dados?.motivo&&<><p>Venda: {a.referencia}</p><p>Motivo: {a.dados.motivo}</p></>}{a.dados?.pagamentos?.map((p,i)=><p key={i}>{p.forma} {p.modalidade} {p.bandeira} {p.parcelas?`${p.parcelas}x`:""} — {moeda(p.valor)}</p>)}<p>Validade: {new Date(a.expira_em).toLocaleTimeString("pt-BR")}</p>{(Array.isArray(a.dados?.itens)?a.dados.itens:[]).filter(i=>a.operacao!=="apagar_item"||i.id===a.referencia).map((i,n)=><p key={n}>{i.descricao} — {i.quantidade} × {moeda(i.preco)}{a.operacao==="vender_sem_estoque"?` · Estoque: ${i.estoque}`:""}</p>)}<div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>{(["recusar","aprovar"] as const).map(d=><button key={d} disabled={ocupado} onClick={()=>void decidir(a.id,d)} style={{background:d==="aprovar"?"#15803d":"#b91c1c",color:"white",border:0,borderRadius:7,padding:"10px 16px",cursor:ocupado?"not-allowed":"pointer"}}>{d==="aprovar"?"Autorizar":"Recusar"}</button>)}</div></article>)}<div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,borderTop:"1px solid #e2e8f0",paddingTop:12}}><span style={{fontSize:13,color:"#64748b"}}>Atualização automática</span><button type="button" onClick={()=>setAberta(false)} style={{background:"#10264C",color:"white",border:0,borderRadius:8,padding:"10px 18px",cursor:"pointer"}}>Fechar</button></div></div></section></div>}</>;
 }
@@ -128,6 +140,7 @@ export default function Dashboard() {
   const [kpis,setKpis]=useState<{vendas:number;recebimentos:number|null;estoque:number;produtos:number;pendentes:number|null;vencidos:number|null;alertas:number|null;recentes:{id:string;numero:number;total:number;criada_em:string}[]}|null>(null);
   const [erroKpis,setErroKpis]=useState("");
   const [boletosAberto,setBoletosAberto]=useState("");
+  const [bancosAberto,setBancosAberto]=useState(false);
   const [backupAberto,setBackupAberto]=useState(false);
   const [backupUltimo,setBackupUltimo]=useState("");
   const tokenGestao=useCallback(async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;},[]);
@@ -221,6 +234,7 @@ export default function Dashboard() {
   }
   function abrirCadastroMenu(acao: string) {
     setMenuSuperior(null);
+    if(acao==="bancos"){setBancosAberto(true);return;}
     if (acao === "produtos" || acao === "clientes" || acao === "fornecedores" || acao === "empresa" || acao === "despesas" || acao === "usuarios" || acao === "pagamentos" || acao === "taxas_cartoes") abrirJanela(acao === "taxas_cartoes" ? "pagamentos" : acao);
     else { setMenuSuperior(null); setAviso("Funcionalidade ainda em desenvolvimento."); }
   }
@@ -312,7 +326,7 @@ export default function Dashboard() {
       if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (loading || !empresaId || erro || saindo || trocandoUsuario || document.querySelector('[role="dialog"], [aria-modal="true"], .ev-product-overlay')) return;
       if (vendasLancamento || empresaAberta || menuSuperior || produtosAberto || clientesAberto || fornecedoresAberto || despesasAberto || usuariosAberto || importacaoXmlAberta ||
-          notasEntradaAbertas || menuNotasAberto || cadastroAberto || historicoAberto || caixaAberto || livroAberto || financeiroAberto || boletosAberto || backupAberto || relatorioAberto || pagamentosAberto) return;
+          notasEntradaAbertas || menuNotasAberto || cadastroAberto || historicoAberto || caixaAberto || livroAberto || financeiroAberto || boletosAberto || bancosAberto || backupAberto || relatorioAberto || pagamentosAberto) return;
       const alvo = event.target as HTMLElement | null;
       if (alvo?.closest("input, textarea, select, [contenteditable='true']")) return;
 
@@ -335,7 +349,7 @@ export default function Dashboard() {
     window.addEventListener("keydown", atalhosPainel);
     return () => window.removeEventListener("keydown", atalhosPainel);
   }, [vendasLancamento, empresaAberta, menuSuperior, produtosAberto, clientesAberto, fornecedoresAberto, despesasAberto, importacaoXmlAberta,
-      notasEntradaAbertas, menuNotasAberto, cadastroAberto, historicoAberto, caixaAberto, livroAberto, financeiroAberto, boletosAberto, backupAberto, relatorioAberto, pagamentosAberto, usuariosAberto, loading, empresaId, erro, saindo, trocandoUsuario, router]);
+      notasEntradaAbertas, menuNotasAberto, cadastroAberto, historicoAberto, caixaAberto, livroAberto, financeiroAberto, boletosAberto, bancosAberto, backupAberto, relatorioAberto, pagamentosAberto, usuariosAberto, loading, empresaId, erro, saindo, trocandoUsuario, router]);
 
   useEffect(()=>{
     if(!caixaAberto)return;
@@ -348,6 +362,11 @@ export default function Dashboard() {
     let ativo = true;
     async function carregar() {
       if (!supabase) { setErro("Conexão não configurada."); setLoading(false); return; }
+      const {data:{session}}=await supabase.auth.getSession();
+      if(!session){window.location.replace('/');return;}
+      const individual=await fetchGuia('/api/funcionarios/validar',{headers:{Authorization:`Bearer ${session.access_token}`}});
+      if(!individual.ok){window.location.replace('/');return;}
+      const identidade=await individual.json();if(identidade.papel!=='administrador'){window.location.replace('/pdv');return;}
       const { data: { user }, error } = await supabase.auth.getUser();
       if (!ativo) return;
       if (error || !user) { window.location.replace("/"); return; }
@@ -604,7 +623,7 @@ export default function Dashboard() {
       <div className="ev-cadastros-anchor">
         <button type="button" className={cadastrosMenuAberto?"active":""} aria-expanded={cadastrosMenuAberto} aria-haspopup="menu" onClick={()=>{setAviso("");setMenuSuperior(v=>v==="Cadastros"?null:"Cadastros")}}>Cadastros <span aria-hidden="true">▾</span></button>
         {cadastrosMenuAberto&&<div className="ev-cadastros-menu" role="menu" aria-label="Cadastros">
-          {([["usuarios","Cadastro de administradores e vendedores","♧"],["clientes","Cadastro de clientes","♙"],["despesas","Cadastro de Despesas","▤"],["fornecedores","Cadastro de fornecedores","▤"],["pagamentos","Cadastro de formas de pagamento","▦"],["taxas_cartoes","Cadastro de taxas de cartões","▦"],["empresa","Cadastro de informações da empresa","⌂"],["produtos","Cadastro de produtos","▣"]] as const).map(([acao,titulo,icone])=><button key={acao} type="button" role="menuitem" onClick={()=>abrirCadastroMenu(acao)}><span className="ev-cadastros-icone" aria-hidden="true">{icone}</span><span>{titulo}</span></button>)}
+          {([["usuarios","Cadastro de administradores e vendedores","♧"],["clientes","Cadastro de clientes","♙"],["despesas","Categorias de despesas","▤"],["bancos","Bancos e contas bancárias","▦"],["fornecedores","Cadastro de fornecedores","▤"],["pagamentos","Cadastro de formas de pagamento","▦"],["taxas_cartoes","Cadastro de taxas de cartões","▦"],["empresa","Cadastro de informações da empresa","⌂"],["produtos","Cadastro de produtos","▣"]] as const).map(([acao,titulo,icone])=><button key={acao} type="button" role="menuitem" onClick={()=>abrirCadastroMenu(acao)}><span className="ev-cadastros-icone" aria-hidden="true">{icone}</span><span>{titulo}</span></button>)}
         </div>}
       </div>
       {(["Lançamentos","Relatórios"] as const).map(item=><div key={item} className="ev-cadastros-anchor">
@@ -641,9 +660,9 @@ export default function Dashboard() {
             ["wallet","green","Recebimentos (mês)",kpis?.recebimentos!=null?moeda(kpis.recebimentos):null,"Abrir Livro de Caixa — fechamentos aprovados",()=>abrirJanela("livro")],
             ["box","blue","Produtos cadastrados",kpis?.produtos.toLocaleString("pt-BR"),"Produtos ativos",()=>abrirJanela("produtos")],
             ["layers","amber","Unidades em estoque",kpis?.estoque.toLocaleString("pt-BR",{maximumFractionDigits:3}),"Consultar estoque",()=>abrirJanela("produtos")],
-            ["file","purple","Contas a pagar",kpis?.pendentes!=null?moeda(kpis.pendentes):null,"Gestão de boletos",()=>setBoletosAberto("todos")],
+            ["file","purple","Contas a pagar",kpis?.pendentes!=null?moeda(kpis.pendentes):null,"Contas a pagar",()=>setBoletosAberto("todos")],
             ["box","blue","Gestão de Estoque",`${estoqueErro?"—":baixo??"—"} / ${estoqueErro?"—":validadeAlertas??"—"}`,"Reposição / alertas de validade",()=>setRelatorioAberto("estoque")],
-            ["bell","amber","Boletos vencidos",kpis?.vencidos!=null?moeda(kpis.vencidos):null,"Alertas de vencimento",()=>setBoletosAberto("alertas")]
+            ["bell","amber","Contas vencidas",kpis?.vencidos!=null?moeda(kpis.vencidos):null,"Alertas de vencimento",()=>setBoletosAberto("alertas")]
           ] as [IconName,string,string,string|number|null|undefined,string,()=>void][]).map(([icone,cor,titulo,valor,descricao,acao])=><button type="button" className="ev-kpi-action" key={titulo} onClick={acao}><span className={`ev-kpi-icon ${cor}`}><Icon name={icone}/></span><div><span>{titulo}</span><strong>{valor??"—"}</strong><small>{descricao} →</small></div></button>)}
         </div>
         <div className="ev-bottom-grid"><article className="ev-card"><h2><Icon name="layers" size={22}/> Vendas recentes</h2><div className="ev-table"><div className="ev-table-head"><span>Data</span><span>Descrição</span><span>Valor</span></div>{kpis?.recentes.length?kpis.recentes.map(v=><div className="ev-recent-row" key={v.id}><span>{new Date(v.criada_em).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"})}</span><span>Venda nº {v.numero}</span><span>{moeda(v.total)}</span></div>):<div className="ev-empty">{kpis?"Nenhuma venda concluída.":"Aguardando consulta."}</div>}</div></article><article className="ev-card"><h2><Icon name="bell" size={22}/> Avisos e pendências</h2><div className="ev-alert-body ev-alert-real">{pendente&&<Link href="/completar-cadastro">Completar cadastro da empresa →</Link>}<button type="button" onClick={()=>setBoletosAberto("alertas")}>{kpis?.alertas==null?"Consultar alertas de vencimento":`${kpis.alertas} boleto(s) vencidos ou a vencer em até 3 dias`} →</button><button type="button" onClick={()=>abrirJanela("caixa")}>Consultar conferências de caixa →</button>{empresaId&&<RecuperacoesPainel empresaId={empresaId}/>}</div></article></div>
@@ -663,6 +682,7 @@ export default function Dashboard() {
     {relatorioAberto&&!relatorioAberto.startsWith("gerencial:")&&relatorioAberto!=="dia"&&relatorioAberto!=="vendas"&&relatorioAberto!=="vendas-rapido"&&relatorioAberto!=="acessos"&&relatorioAberto!=="estoque"&&relatorioAberto!=="reposicao"&&relatorioAberto!=="validade"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
         {pagamentosAberto && <FormasPagamentoModal onClose={() => setPagamentosAberto(false)} />}
     {vendasLancamento&&<VendasLancamento modo={vendasLancamento} fechar={()=>setVendasLancamento("")} token={tokenGestao} empresaId={empresaId||""}/>}
+    {bancosAberto&&<Bancos fechar={()=>setBancosAberto(false)} token={tokenGestao}/>}
     {boletosAberto&&<Boletos fechar={()=>setBoletosAberto("")} token={tokenGestao} alertas={boletosAberto==="alertas"}/>}
     {backupAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!backupOcupado)setBackupAberto(false)}}><section className="ev-backup-compact" role="dialog" aria-modal="true" aria-labelledby="ev-backup-title" style={{width:"min(740px,100%)",maxHeight:"90vh",overflowY:"auto",background:"#fff",borderRadius:16,boxShadow:"0 22px 65px #05143038",color:"#112c54"}}>
       <header style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"10px 16px",background:"#0b2454",color:"#fff"}}><h2 id="ev-backup-title" style={{margin:0,fontSize:20,fontWeight:600,display:"flex",alignItems:"center",gap:10}}><Icon name="cloud" size={24}/> Backup</h2><button type="button" aria-label="Fechar" disabled={backupOcupado} onClick={()=>setBackupAberto(false)} style={{width:34,height:34,border:"1px solid #ffffff44",borderRadius:8,background:"#ffffff1c",color:"#fff",fontSize:23,cursor:backupOcupado?"not-allowed":"pointer"}}>×</button></header>
@@ -674,7 +694,7 @@ export default function Dashboard() {
       <footer style={{display:"flex",justifyContent:"flex-end",flexWrap:"wrap",gap:10,padding:"8px 12px",background:"#f8fafc",borderTop:"1px solid #dbe4ef"}}><button type="button" disabled={backupOcupado} onClick={()=>setBackupAberto(false)} style={{padding:"8px 12px",border:"1px solid #cbd5e1",borderRadius:8,background:"#fff",color:"#112c54",fontWeight:600,cursor:backupOcupado?"not-allowed":"pointer"}}>Fechar (ESC)</button><button type="button" disabled={backupOcupado} onClick={()=>void exportarBackup()} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",border:0,borderRadius:8,background:"#0b2454",color:"#fff",fontWeight:600,opacity:backupOcupado ? 0.65 : 1,cursor:backupOcupado?"not-allowed":"pointer"}}><Icon name="cloud" size={18}/>{backupOcupado?"Exportando…":"Gerar e baixar exportação"}</button></footer>
     </section></div>}
     {livroAberto && <FinanceiroModal onClose={() => setLivroAberto(false)} />}
-    {financeiroAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setFinanceiroAberto(false)}}><section className="ev-product-window" role="dialog" aria-modal="true" aria-label="Financeiro" style={{width:"min(620px,95vw)",background:"white",borderRadius:14,overflow:"hidden"}}><div className="ev-product-heading"><h2>Financeiro</h2><button onClick={()=>setFinanceiroAberto(false)} aria-label="Fechar">×</button></div><div style={{padding:20,display:"grid",gap:12}}>{[["Contas a pagar / Gestão de boletos","Cadastrar, consultar, baixar e estornar boletos","todos"],["Alertas de vencimento","Consultar boletos vencidos e próximos do vencimento","alertas"]].map(([titulo,descricao,tipo])=><button key={tipo} onClick={()=>{setFinanceiroAberto(false);setBoletosAberto(tipo)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>{titulo}</strong><div style={{marginTop:5,fontSize:12}}>{descricao}</div></button>)}<button onClick={()=>abrirJanela("despesas")} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Categorias de despesas</strong></button><p style={{fontSize:12,color:"#64748b"}}>Contas a receber e fluxo de caixa ainda não disponíveis.</p></div></section></div>}
+    {financeiroAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setFinanceiroAberto(false)}}><section className="ev-product-window" role="dialog" aria-modal="true" aria-label="Financeiro" style={{width:"min(620px,95vw)",background:"white",borderRadius:14,overflow:"hidden"}}><div className="ev-product-heading"><h2>Financeiro</h2><button onClick={()=>setFinanceiroAberto(false)} aria-label="Fechar">×</button></div><div style={{padding:20,display:"grid",gap:12}}>{[["Contas a pagar","Cadastrar, consultar, baixar e estornar contas","todos"],["Alertas de vencimento","Consultar boletos vencidos e próximos do vencimento","alertas"]].map(([titulo,descricao,tipo])=><button key={tipo} onClick={()=>{setFinanceiroAberto(false);setBoletosAberto(tipo)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>{titulo}</strong><div style={{marginTop:5,fontSize:12}}>{descricao}</div></button>)}<button onClick={()=>{setFinanceiroAberto(false);setBancosAberto(true)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Bancos e movimentações</strong></button><button onClick={()=>abrirJanela("despesas")} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Categorias de despesas</strong></button><p style={{fontSize:12,color:"#64748b"}}>Contas a receber e fluxo de caixa ainda não disponíveis.</p></div></section></div>}
     {usuariosAberto && <UsuariosModal empresaId={empresaId} onClose={()=>setUsuariosAberto(false)}/>}
     {empresaAberta && <div className="ev-product-overlay ev-empresa-overlay" ><section className="ev-empresa-window" role="dialog" aria-modal="true" aria-label="Cadastro de Informações da Empresa"><CompletarCadastro embutido onClose={()=>setEmpresaAberta(false)}/></section></div>}
     {caixaAberto && <div className="ev-product-overlay ev-caixa-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setCaixaAberto(false)}}>

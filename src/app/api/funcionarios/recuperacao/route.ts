@@ -1,4 +1,5 @@
-import {NextRequest,NextResponse} from 'next/server';
+import {avisar} from '@/lib/push-server';
+import {after,NextRequest,NextResponse} from 'next/server';
 import {randomBytes,createHash} from 'node:crypto';
 import {company} from '@/lib/funcionarios-server';
 const fail=(error:string,status=400)=>NextResponse.json({error},{status});
@@ -15,7 +16,7 @@ export async function POST(req:NextRequest){
    if(pending)return NextResponse.json({ok:true});
    const {error}=await c.admin.from('evolux_recuperacoes_pin').insert({empresa_id:empresaId,funcionario_id:funcionarioId});
    if(error)return fail(error.code==='23505'?'Solicitação já registrada':'Falha ao registrar solicitação',409);
-   return NextResponse.json({ok:true});
+   after(()=>avisar(empresaId,'recuperacao-pin'));return NextResponse.json({ok:true});
   }
   if(b.action==='redefinir'){
    const codigo=String(b.codigo||'').trim(),novoPin=String(b.novoPin||'');
@@ -23,6 +24,7 @@ export async function POST(req:NextRequest){
    const {data,error}=await c.admin.rpc('evolux_consumir_recuperacao_pin',{p_empresa:empresaId,p_funcionario:funcionarioId,p_codigo_hash:hash(codigo.toLowerCase()),p_novo_pin:novoPin});
    if(error)return fail('Falha ao redefinir PIN',500);
    if(!data)return fail('Código inválido, expirado ou já utilizado',401);
+   const rev=await c.admin.from('evolux_dispositivos').delete().eq('empresa_id',empresaId).eq('funcionario_id',funcionarioId);if(rev.error)console.error('Falha ao revogar dispositivos após recuperação');
    return NextResponse.json({ok:true});
   }
   return fail('Operação inválida');

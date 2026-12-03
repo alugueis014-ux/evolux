@@ -1,5 +1,6 @@
+import {avisar} from '@/lib/push-server';
 import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
-import {NextRequest,NextResponse} from 'next/server';
+import {after,NextRequest,NextResponse} from 'next/server';
 import {createClient} from '@supabase/supabase-js';
 import {company} from '@/lib/funcionarios-server';
 import {validarSessaoFuncionario} from '@/lib/sessao-funcionario';
@@ -102,7 +103,7 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
   }
   if(action==='enviar'){
    const {data,error}=await admin.rpc('evolux_caixa_enviar_individual',{p_turno_id:body.turno_id,p_funcionario_id:f.funcionarioId,p_usuario_auth_id:c.user.id,p_dinheiro:body.dinheiro,p_pix:body.pix,p_cartao:body.cartao,p_justificativa:body.justificativa||null});
-   if(error)return fail(error.message);return NextResponse.json(data,{headers});
+   if(error)return fail(error.message);after(()=>avisar(f.empresaId,'conferencia-caixa'));return NextResponse.json(data,{headers});
   }
   if(action==='decidir'){
    if(f.papel!=='administrador')return fail('Somente administrador pode aprovar ou devolver',403);

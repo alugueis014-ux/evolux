@@ -1,4 +1,5 @@
-import {NextRequest,NextResponse} from 'next/server';
+import {avisar} from '@/lib/push-server';
+import {after,NextRequest,NextResponse} from 'next/server';
 import {company} from '@/lib/funcionarios-server';
 import {validarSessaoFuncionario} from '@/lib/sessao-funcionario';
 const tabela='evolux_autorizacoes_remotas';
@@ -46,7 +47,7 @@ export async function POST(req:NextRequest){
    const {data:a,error:e}=await admin.from('evolux_funcionarios').select('id').eq('empresa_id',f.empresaId).eq('id',b.administradorId).eq('papel','administrador').eq('ativo',true).maybeSingle();
    if(e||!a)return falha('Administrador indisponível.',403);
    const {data,error}=await admin.from(tabela).insert({empresa_id:f.empresaId,operador_id:f.funcionarioId,usuario_auth_id:c.user.id,administrador_id:a.id,operacao:b.operacao,referencia:b.referencia,dados:b.dados}).select(campos).single();
-   if(error)return falha('Falha ao solicitar.',500);return resposta({solicitacao:data},201);
+   if(error)return falha('Falha ao solicitar.',500);after(()=>avisar(f.empresaId,`autorizacao-${data.id}`,a.id));return resposta({solicitacao:data},201);
   }
   if(!uuid(b.id))return falha('Identificador inválido.');
   const agora=new Date().toISOString();

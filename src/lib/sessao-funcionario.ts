@@ -4,7 +4,7 @@ import {NextRequest,NextResponse} from 'next/server';
 
 export const COOKIE_FUNCIONARIO='evolux_funcionario_sessao';
 const DURACAO_SEGUNDOS=24*60*60;
-type Identidade={empresaId:string;funcionarioId:string;usuarioAuthId:string;exp:number};
+type Identidade={empresaId:string;funcionarioId:string;usuarioAuthId:string;exp:number;dispositivo?:string};
 
 function segredo(){
  const value=process.env.EVOLUX_SESSION_SECRET;
@@ -12,8 +12,8 @@ function segredo(){
  return value;
 }
 function assinatura(payload:string){return createHmac('sha256',segredo()).update(payload).digest('base64url');}
-export function emitirSessaoFuncionario(empresaId:string,funcionarioId:string,usuarioAuthId:string){
- const identidade:Identidade={empresaId,funcionarioId,usuarioAuthId,exp:Math.floor(Date.now()/1000)+DURACAO_SEGUNDOS};
+export function emitirSessaoFuncionario(empresaId:string,funcionarioId:string,usuarioAuthId:string,dispositivo?:string){
+ const identidade:Identidade={empresaId,funcionarioId,usuarioAuthId,dispositivo,exp:Math.floor(Date.now()/1000)+DURACAO_SEGUNDOS};
  const payload=Buffer.from(JSON.stringify(identidade)).toString('base64url');
  return `${payload}.${assinatura(payload)}`;
 }
@@ -55,6 +55,7 @@ export async function validarSessaoFuncionario(req:NextRequest,usuarioAuthId:str
  linksVerificados ? Promise.resolve({data:{empresa_id:sessao.empresaId},error:null}) : admin.from('empresa_usuarios').select('empresa_id').eq('empresa_id',sessao.empresaId).eq('usuario_id',usuarioAuthId).maybeSingle()
  ]);
  if(error||!data)return null;
+ if(sessao.dispositivo){const r=await admin.from("evolux_dispositivos").select("id").eq("id",sessao.dispositivo).eq("funcionario_id",sessao.funcionarioId).eq("usuario_auth_id",usuarioAuthId).gt("expira_em",new Date().toISOString()).maybeSingle();if(r.error||!r.data||data.papel!=="administrador")return null;}
  if(erroVinculo||!vinculo)return null;
  return {empresaId:sessao.empresaId,funcionarioId:data.id,nome:data.nome,papel:data.papel};
 }

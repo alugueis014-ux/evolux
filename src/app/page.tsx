@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 
+import {fetchGuia,novaSessaoGuia} from "@/lib/sessao-guia-client";
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
@@ -61,6 +62,7 @@ function PasswordField({label, value, onChange, placeholder, id}: {label:string;
   return <div className="field"><label htmlFor={id}>{label}</label><div className="password"><input id={id} type={visible ? "text":"password"} value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder} autoComplete={id === "login-pass" ? "current-password" : "new-password"}/><button type="button" className="eye" onClick={()=>setVisible(!visible)} aria-label={visible?"Ocultar senha":"Mostrar senha"}><Eye hidden={!visible}/></button></div></div>;
 }
 export default function Home() {
+  useEffect(()=>{let ativo=true;void (async()=>{try{const r=await supabase?.auth.getSession();const token=r?.data.session?.access_token;if(!token||!ativo)return;novaSessaoGuia();const res=await fetchGuia('/api/dispositivo',{method:'POST',headers:{Authorization:`Bearer ${token}`}});if(!res.ok||!ativo)return;const d=await res.json();sessionStorage.setItem('evolux_funcionario_validado',d.funcionarioId);sessionStorage.setItem('evolux_empresa_selecionada',d.empresaId);window.location.replace('/dashboard');}catch{}})();return()=>{ativo=false}},[]);
   const [view,setView] = useState<View>("login");
   const [kind,setKind] = useState<PersonType>("PJ");
   const [identifier,setIdentifier] = useState("");
