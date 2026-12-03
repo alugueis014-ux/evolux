@@ -6,7 +6,7 @@ import {validarSessaoFuncionario} from '@/lib/sessao-funcionario';
 export async function GET(req:NextRequest){
  try{
  const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
- const f=await validarSessaoFuncionario(req,c.user.id,c.admin);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});
+ const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});
  const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
  const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
  if(!url||!key)throw new Error('Configuração Supabase ausente');
@@ -18,4 +18,4 @@ export async function GET(req:NextRequest){
  return NextResponse.json({produtos,lotes,erroLotes,vendidos,erroHistorico},{headers:{'Cache-Control':'no-store'}});
  }catch(e){unstable_rethrow(e);console.error('[Estoque]',e);return NextResponse.json({error:'Falha ao consultar estoque ('+(typeof e==='object'&&e!==null&&'code' in e?String(e.code):'configuração ou conexão')+')'},{status:500});}
 }
-export async function POST(req:NextRequest){try{const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});const f=await validarSessaoFuncionario(req,c.user.id,c.admin);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});const b=await req.json();const r=await c.admin.rpc('evolux_registrar_lote_validade',{p_empresa:f.empresaId,p_produto:b.produto_id,p_lote:b.lote,p_validade:b.validade,p_quantidade:b.quantidade});if(r.error)return NextResponse.json({error:r.error.message},{status:400});return NextResponse.json({ok:true});}catch(e){unstable_rethrow(e);return NextResponse.json({error:'Falha ao registrar lote'},{status:500});}}
+export async function POST(req:NextRequest){try{const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});const b=await req.json();const r=await c.admin.rpc('evolux_registrar_lote_validade',{p_empresa:f.empresaId,p_produto:b.produto_id,p_lote:b.lote,p_validade:b.validade,p_quantidade:b.quantidade});if(r.error)return NextResponse.json({error:r.error.message},{status:400});return NextResponse.json({ok:true});}catch(e){unstable_rethrow(e);return NextResponse.json({error:'Falha ao registrar lote'},{status:500});}}

@@ -40,7 +40,7 @@ export async function GET(req:NextRequest){
  try{
   const c=await company(req);
   if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
-  const f=await validarSessaoFuncionario(req,c.user.id,c.admin);
+  const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
   if(!f)return NextResponse.json({error:'Selecione o funcionário novamente'},{status:401});
   const response=NextResponse.json(f,{headers:{'Cache-Control':'no-store'}});
   definirCookieFuncionario(req,response,emitirSessaoFuncionario(f.empresaId,f.funcionarioId,c.user.id));

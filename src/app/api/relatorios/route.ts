@@ -6,7 +6,7 @@ export async function GET(req:NextRequest){
  const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'no-store'}});
  try{
  const c=await company(req);if(!c)return reply({error:'Sessão inválida'},401);
- const f=await validarSessaoFuncionario(req,c.user.id,c.admin);if(!f||f.papel!=='administrador')return reply({error:'Acesso restrito ao administrador'},403);
+ const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);if(!f||f.papel!=='administrador')return reply({error:'Acesso restrito ao administrador'},403);
  const id=f.empresaId,tipo=req.nextUrl.searchParams.get('tipo');
  const money=(n:number)=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
  if(tipo==='pendentes'){

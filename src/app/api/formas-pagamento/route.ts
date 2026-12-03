@@ -7,7 +7,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function autorizado(req: NextRequest) {
   const c = await company(req);
   if (!c) return null;
-  const f = await validarSessaoFuncionario(req, c.user.id, c.admin);
+  const f = await validarSessaoFuncionario(req, c.user.id, c.admin, c.links);
   if (!f || f.papel !== "administrador") return null;
   return { admin: c.admin, empresaId: f.empresaId };
 }

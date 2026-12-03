@@ -46,12 +46,15 @@ export function limparCookieFuncionario(req:NextRequest,res:NextResponse){
 }
 // Esta função deve ser chamada pelas rotas financeiras, junto à autenticação Supabase.
 // A assinatura prova a origem do cookie; a consulta verifica funcionário ativo e vínculo à empresa.
-export async function validarSessaoFuncionario(req:NextRequest,usuarioAuthId:string,admin:{from:(table:string)=>any}){
+export async function validarSessaoFuncionario(req:NextRequest,usuarioAuthId:string,admin:{from:(table:string)=>any},linksVerificados?:readonly {empresa_id:string}[]){
  const sessao=lerSessaoFuncionario(req);
  if(!sessao||sessao.usuarioAuthId!==usuarioAuthId)return null;
- const {data,error}=await admin.from('evolux_funcionarios').select('id,empresa_id,nome,papel,ativo').eq('id',sessao.funcionarioId).eq('empresa_id',sessao.empresaId).eq('ativo',true).maybeSingle();
+ if(linksVerificados && !linksVerificados.some(l=>l.empresa_id===sessao.empresaId))return null;
+ const [{data,error},{data:vinculo,error:erroVinculo}]=await Promise.all([
+ admin.from('evolux_funcionarios').select('id,empresa_id,nome,papel,ativo').eq('id',sessao.funcionarioId).eq('empresa_id',sessao.empresaId).eq('ativo',true).maybeSingle(),
+ linksVerificados ? Promise.resolve({data:{empresa_id:sessao.empresaId},error:null}) : admin.from('empresa_usuarios').select('empresa_id').eq('empresa_id',sessao.empresaId).eq('usuario_id',usuarioAuthId).maybeSingle()
+ ]);
  if(error||!data)return null;
- const {data:vinculo,error:erroVinculo}=await admin.from('empresa_usuarios').select('empresa_id').eq('empresa_id',sessao.empresaId).eq('usuario_id',usuarioAuthId).maybeSingle();
  if(erroVinculo||!vinculo)return null;
  return {empresaId:sessao.empresaId,funcionarioId:data.id,nome:data.nome,papel:data.papel};
 }

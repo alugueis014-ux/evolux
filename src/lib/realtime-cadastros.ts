@@ -1,16 +1,18 @@
 "use client";
 import {useEffect,useRef} from 'react';
-import type {SupabaseClient} from '@supabase/supabase-js';
+import type {RealtimePostgresChangesPayload,SupabaseClient} from '@supabase/supabase-js';
+export type EventoCadastro=RealtimePostgresChangesPayload<Record<string,unknown>>;
 let sequencia=0;
 // Eventos apenas invalidam consultas; dados continuam sujeitos às permissões existentes.
-export function observarCadastros(db:SupabaseClient,empresa:string,tabelas:string[],atualizar:()=>void|Promise<void>,intervalo=15000){
+export function observarCadastros(db:SupabaseClient,empresa:string,tabelas:string[],atualizar:()=>void|Promise<void>,intervalo=15000,aoMudar?:(evento:EventoCadastro)=>boolean,reconciliar=30000){
+ let conectado=false, ultima=0, falhou=false;
  let ativo=true, ocupado=false, pendente=false, timer:ReturnType<typeof setTimeout>|undefined;
- const executar=async()=>{if(!ativo||document.visibilityState!=='visible')return;if(ocupado){pendente=true;return;}ocupado=true;try{await atualizar();}catch(e){console.warn('EVOLUX: atualização de cadastro',e);}finally{ocupado=false;if(pendente&&ativo){pendente=false;agendar();}}};
+ const executar=async()=>{if(!ativo||document.visibilityState!=='visible')return;if(ocupado){pendente=true;return;}ocupado=true;try{await atualizar();ultima=Date.now();falhou=false;}catch(e){falhou=true;console.warn('EVOLUX: atualização de cadastro',e);}finally{ocupado=false;if(pendente&&ativo){pendente=false;agendar();}}};
  const agendar=()=>{if(!ativo)return;if(timer)clearTimeout(timer);timer=setTimeout(()=>{void executar();},350);};
  const canal=db.channel(`ev-cadastros-${++sequencia}`);
- for(const tabela of tabelas)canal.on('postgres_changes',{event:'*',schema:'public',table:tabela,filter:`empresa_id=eq.${empresa}`},agendar);
- canal.subscribe(status=>{if(status==='SUBSCRIBED')agendar();});
- const fallback=setInterval(agendar,intervalo);
+ for(const tabela of tabelas)canal.on('postgres_changes',{event:'*',schema:'public',table:tabela,filter:`empresa_id=eq.${empresa}`},(evento:EventoCadastro)=>{let tratado=false;if(aoMudar){try{tratado=aoMudar(evento)===true;}catch(e){console.warn('EVOLUX: evento de cadastro',e);}}if(!tratado)agendar();});
+ canal.subscribe(status=>{conectado=status==='SUBSCRIBED';if(conectado)agendar();});
+ const fallback=setInterval(()=>{if(falhou||!conectado||Date.now()-ultima>=Math.max(intervalo,reconciliar))agendar();},intervalo);
  window.addEventListener('focus',agendar);window.addEventListener('online',agendar);document.addEventListener('visibilitychange',agendar);
  return()=>{ativo=false;if(timer)clearTimeout(timer);clearInterval(fallback);window.removeEventListener('focus',agendar);window.removeEventListener('online',agendar);document.removeEventListener('visibilitychange',agendar);void db.removeChannel(canal).catch(()=>{});};
 }

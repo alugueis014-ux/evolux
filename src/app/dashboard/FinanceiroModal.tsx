@@ -1,5 +1,6 @@
 "use client";
 
+import {totalLivroCaixa} from "@/lib/total-livro-caixa";
 import {fetchGuia} from "@/lib/sessao-guia-client";
 import { useEffect, useMemo, useState } from "react";
 import { excelLivro, imprimirLivro, type LinhaLivro } from "@/lib/exportar-livro-caixa";
@@ -56,13 +57,15 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
   },[fechamentos]);
   const totais=soma(fechamentos);
   const despesasTotal=despesas.reduce((a,d)=>a+Math.round(Number(d.valor_pago)*100),0)/100;
+  const totalAjustado=totalLivroCaixa(fechamentos);
+  const diferencaGerencial=(Math.round(totalAjustado*100)-Math.round(despesasTotal*100))/100;
   const exportar=(tipo:'excel'|'pdf'|'imprimir')=>{setErroExportacao("");try{
     if(!empresa||mesCarregado!==mes||erro||carregando)return;
     const [ano,m]=mes.split('-').map(Number);const ultimo=new Date(Date.UTC(ano,m,0)).getUTCDate();
     const linhasExport:LinhaLivro[]=[{tipo:'cabecalho',celulas:['LIVRO DE CAIXA']},{tipo:'cabecalho',celulas:[empresa.nome_fantasia||empresa.razao_social]},{tipo:'cabecalho',celulas:[`Razão social: ${empresa.razao_social} | CPF/CNPJ: ${empresa.documento||'Não informado'}`]},{tipo:'cabecalho',celulas:[`Período: 01/${mes.slice(5)}/${ano} a ${ultimo}/${mes.slice(5)}/${ano} | Emissão: ${new Date().toLocaleString('pt-BR')}`]},{tipo:'cabecalho',celulas:['Turno','Operador',...rotulos,'Sobra/Falta (dinheiro)','Total']}];
     for(const d of linhas){linhasExport.push({tipo:'dia',celulas:[d.dia.split('-').reverse().join('/')]});for(const t of d.turnos)linhasExport.push({tipo:'turno',celulas:[`Turno ${t.turno_numero}`,t.operador,...formas.map(k=>t[k]),Number(t.diferenca),total(t)+Number(t.diferenca)]});linhasExport.push({tipo:'total',celulas:['TOTAL DO DIA','',...formas.map(k=>d.valores[k]),somaDif(d.turnos),total(d.valores)+somaDif(d.turnos)]});}
-    linhasExport.push({tipo:'total',celulas:['TOTAL GERAL DO MÊS','',...formas.map(k=>totais[k]),somaDif(fechamentos),total(totais)+somaDif(fechamentos)]},{tipo:'cabecalho',celulas:['Fechamentos aprovados. Cartões líquidos de taxas; valores não representam necessariamente depósitos bancários. Contas pagas registradas abaixo.']});
-    linhasExport.push({tipo:'cabecalho',celulas:['CONTAS PAGAS NO MÊS']},...despesas.map(d=>({tipo:'cabecalho' as const,celulas:[d.pago_em,d.descricao,brl(Number(d.valor_pago))]})),{tipo:'cabecalho',celulas:['Total de contas pagas',brl(despesasTotal)]},{tipo:'cabecalho',celulas:['Diferença gerencial parcial',brl(total(totais)-despesasTotal)]});
+    linhasExport.push({tipo:'total',celulas:['TOTAL GERAL DO MÊS','',...formas.map(k=>totais[k]),somaDif(fechamentos),totalAjustado]},{tipo:'cabecalho',celulas:['Fechamentos aprovados. Cartões líquidos de taxas; valores não representam necessariamente depósitos bancários. Contas pagas registradas abaixo.']});
+    linhasExport.push({tipo:'cabecalho',celulas:['CONTAS PAGAS NO MÊS']},...despesas.map(d=>({tipo:'cabecalho' as const,celulas:[d.pago_em,d.descricao,brl(Number(d.valor_pago))]})),{tipo:'cabecalho',celulas:['Total de contas pagas',brl(despesasTotal)]},{tipo:'cabecalho',celulas:['Diferença gerencial parcial',brl(diferencaGerencial)]});
     if(tipo==='excel')excelLivro(linhasExport,mes);else imprimirLivro(linhasExport,mes,tipo==='pdf');
   }catch(e){setErroExportacao(e instanceof Error?e.message:'Falha ao exportar.');}};
   const bloqueado=!!erro||carregando||!empresa||mesCarregado!==mes;
@@ -73,14 +76,14 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
 
       <div className="ev-fin-controls"><label>Mês de referência <input type="month" value={mes} onChange={e => setMes(e.target.value)} /></label><div className="ev-fin-export"><button disabled={bloqueado} onClick={()=>exportar('imprimir')}>Imprimir</button><button disabled={bloqueado} onClick={()=>exportar('pdf')}>Exportar PDF</button><button disabled={bloqueado} onClick={()=>exportar('excel')}>Exportar Excel</button></div></div>
       {!erro&&!carregando&&<div className="ev-fin-summary">{formas.map((k,i)=><div key={k}><small>{rotulos[i]}</small><strong>{brl(totais[k])}</strong></div>)}</div>}
-      <p className="ev-fin-note">Sobra/Falta refere-se ao dinheiro contado na gaveta. Recebimentos líquidos por data de fechamento aprovado, incluindo trocas. Cartões com taxas históricas descontadas; não representam necessariamente depósitos bancários. Contas pagas são consideradas pela data de pagamento; a diferença é gerencial, não saldo bancário nem lucro contábil.</p>
+      <p className="ev-fin-note">Sobra/Falta refere-se ao dinheiro contado na gaveta. Recebimentos líquidos por data de fechamento aprovado, incluindo trocas. Cartões com taxas históricas descontadas; não representam necessariamente depósitos bancários. Contas pagas são consideradas pela data de pagamento; a diferença gerencial inclui sobras e faltas, não representa saldo bancário nem lucro contábil.</p>
       {erroExportacao&&<div className="ev-fin-error" role="alert">{erroExportacao}</div>}
       {erro&&<div className="ev-fin-error" role="alert">{erro}</div>}
       <div className="ev-fin-table"><table><thead><tr><th>Dia / Turno</th><th>Operador</th>{rotulos.map(r=><th key={r}>{r}</th>)}<th>Sobra/Falta</th><th>Total</th><th>Ações</th></tr></thead><tbody>
       {carregando?<tr><td colSpan={9}>Consultando fechamentos...</td></tr>:erro?<tr><td colSpan={9}>Totais indisponíveis.</td></tr>:!linhas.length?<tr><td colSpan={9}>Nenhum fechamento aprovado.</td></tr>:linhas.map(x=><Grupo key={x.dia} dia={x.dia} turnos={x.turnos} valores={x.valores} ver={()=>setDetalhe(x.dia)}/>)}
-      {!erro&&!carregando&&linhas.length>0&&<tr className="ev-fin-total-mes"><td colSpan={2}>TOTAL GERAL DO MÊS</td>{formas.map(k=><td key={k}>{brl(totais[k])}</td>)}<td>{dif(somaDif(fechamentos))}</td><td>{brl(total(totais)+somaDif(fechamentos))}</td><td/></tr>}
+      {!erro&&!carregando&&linhas.length>0&&<tr className="ev-fin-total-mes"><td colSpan={2}>TOTAL GERAL DO MÊS</td>{formas.map(k=><td key={k}>{brl(totais[k])}</td>)}<td>{dif(somaDif(fechamentos))}</td><td>{brl(totalAjustado)}</td><td/></tr>}
       </tbody></table></div>
-      {!erro&&!carregando&&<div style={{padding:"8px 22px"}}><strong>Contas pagas: {brl(despesasTotal)} · Diferença gerencial: {brl(total(totais)-despesasTotal)}</strong><details><summary>Detalhar contas pagas</summary>{despesas.map(d=><div key={d.id}>{d.pago_em} — {d.descricao} — {brl(Number(d.valor_pago))}</div>)}</details></div>}
+      {!erro&&!carregando&&<div style={{padding:"8px 22px"}}><strong>Contas pagas: {brl(despesasTotal)} · Diferença gerencial: {brl(diferencaGerencial)}</strong><details><summary>Detalhar contas pagas</summary>{despesas.map(d=><div key={d.id}>{d.pago_em} — {d.descricao} — {brl(Number(d.valor_pago))}</div>)}</details></div>}
       <footer className="ev-fin-footer"><span>{fechamentos.length} fechamento(s) aprovado(s)</span><button onClick={onClose}>Fechar</button></footer>
       {selecionado&&<div className="ev-fin-detail-overlay"><section className="ev-fin-detail" role="dialog" aria-label="Detalhes do dia"><header><h3>{selecionado.dia.split('-').reverse().join('/')}</h3><button onClick={()=>setDetalhe(null)}>×</button></header><div className="ev-fin-detail-body">{selecionado.turnos.map(t=><article key={t.id}><b>Turno {t.turno_numero} — {t.operador}</b>{formas.map((k,i)=><span key={k}>{rotulos[i]}: {brl(t[k])}</span>)}<span>Cartões brutos: {brl(t.debito+t.credito+t.taxas)}</span><span>Taxas: {brl(t.taxas)}</span><span>Diferença de caixa: {brl(numero(t.diferenca))}</span></article>)}</div><footer><button onClick={()=>setDetalhe(null)}>Fechar</button></footer></section></div>}
     </section>

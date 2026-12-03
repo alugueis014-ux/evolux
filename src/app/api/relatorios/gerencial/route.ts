@@ -1,10 +1,10 @@
 import {createClient} from '@supabase/supabase-js';
-import {NextRequest,NextResponse} from 'next/server';
+import {NextRequest,NextResponse,connection} from 'next/server';
 import {company} from '@/lib/funcionarios-server';
 import {validarSessaoFuncionario} from '@/lib/sessao-funcionario';
-export async function GET(req:NextRequest){try{
+export async function GET(req:NextRequest){await connection();try{
  const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
- const f=await validarSessaoFuncionario(req,c.user.id,c.admin);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});
+ const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});
  const dbLeitura=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!, {global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
  const inicio=req.nextUrl.searchParams.get('inicio')||'',fim=req.nextUrl.searchParams.get('fim')||'';
  const a=new Date(inicio+'T00:00:00-03:00'),b=new Date(fim+'T00:00:00-03:00');if(!/^\d{4}-\d{2}-\d{2}$/.test(inicio)||!/^\d{4}-\d{2}-\d{2}$/.test(fim)||!Number.isFinite(+a)||!Number.isFinite(+b)||a>b)return NextResponse.json({error:'Período inválido'},{status:400});b.setUTCDate(b.getUTCDate()+1);

@@ -3,30 +3,32 @@
 // Esta rota depende da sessão individual validada no navegador.
 // Desativa somente a validação experimental de navegação instantânea.
 
+import {totalLivroCaixa} from "@/lib/total-livro-caixa";
 import {fetchGuia,limparSessaoGuia} from "@/lib/sessao-guia-client";
 import {useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
+import dynamic from "next/dynamic";
 import NumericInput from "../NumericInput";
 
-import VendasLancamento from "./VendasLancamento";
+const VendasLancamento = dynamic(() => import("./VendasLancamento"));
 import EstoqueGestao, {type DadosEstoque,diasValidade} from "./EstoqueGestao";
-import VendasDia from "./VendasDia";
-import RelatoriosGerenciais from "./RelatoriosGerenciais";
-import RelatorioVendas from "./RelatorioVendas";
+const VendasDia = dynamic(() => import("./VendasDia"));
+const RelatoriosGerenciais = dynamic(() => import("./RelatoriosGerenciais"));
+const RelatorioVendas = dynamic(() => import("./RelatorioVendas"));
 import RecuperacoesPainel from "./RecuperacoesPainel";
-import Boletos from "./Boletos";
-import HistoricoAcessos from "./HistoricoAcessos";
-import FinanceiroModal from "./FinanceiroModal";
-import FormasPagamentoModal from "./FormasPagamentoModal";
+const Boletos = dynamic(() => import("./Boletos"));
+const HistoricoAcessos = dynamic(() => import("./HistoricoAcessos"));
+const FinanceiroModal = dynamic(() => import("./FinanceiroModal"));
+const FormasPagamentoModal = dynamic(() => import("./FormasPagamentoModal"));
 
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import FornecedoresModal from "./FornecedoresModal";
-import ImportarXmlModal from "./ImportarXmlModal";
-import NotasEntradaModal from "./NotasEntradaModal";
-import ClientesModal from "./ClientesModal";
-import DespesasModal from "./DespesasModal";
-import UsuariosModal from "./UsuariosModal";
+const FornecedoresModal = dynamic(() => import("./FornecedoresModal"));
+const ImportarXmlModal = dynamic(() => import("./ImportarXmlModal"));
+const NotasEntradaModal = dynamic(() => import("./NotasEntradaModal"));
+const ClientesModal = dynamic(() => import("./ClientesModal"));
+const DespesasModal = dynamic(() => import("./DespesasModal"));
+const UsuariosModal = dynamic(() => import("./UsuariosModal"));
 import CaixaGestao from "./caixa/page";
 import CompletarCadastro from "../completar-cadastro/page";
 import GradeProduto from "./GradeProduto";
@@ -88,7 +90,7 @@ function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque}:{alert
   const r=await fetchGuia("/api/autorizacoes-remotas",{method:body?"POST":"GET",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});
   const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha na consulta.");return d;
  }
- useEffect(()=>{let ativo=true;let consultando=false;async function consultar(){if(consultando||document.visibilityState!=="visible")return;consultando=true;try{const d=await api();if(ativo){setLista(d.solicitacoes||[]);setErro("");}}catch(e){if(ativo){setLista([]);setErro(e instanceof Error?e.message:"Falha na consulta.");}}finally{consultando=false;}}void consultar();const t=window.setInterval(()=>void consultar(),3000);return()=>{ativo=false;window.clearInterval(t);};},[]);
+ useEffect(()=>{let ativo=true;let consultando=false;async function consultar(){if(consultando||document.visibilityState!=="visible")return;consultando=true;try{const d=await api();if(ativo){setLista(d.solicitacoes||[]);setErro("");}}catch(e){if(ativo){setLista([]);setErro(e instanceof Error?e.message:"Falha na consulta.");}}finally{consultando=false;}}void consultar();const t=window.setInterval(()=>void consultar(),10000);document.addEventListener("visibilitychange",consultar);window.addEventListener("focus",consultar);return()=>{ativo=false;window.clearInterval(t);document.removeEventListener("visibilitychange",consultar);window.removeEventListener("focus",consultar);};},[]);
  useEffect(()=>{if(typeof Notification!=="undefined")setPermissao(Notification.permission)},[]);
  useEffect(()=>{const chave=lista.map(x=>x.id).sort().join(",")+":"+(alertas??0);if(ultimo===chave)return;setUltimo(chave);if(ultimo===null||permissao!=="granted"||(!lista.length&&!alertas))return;void navigator.serviceWorker?.getRegistration().then(r=>r?.showNotification("EVOLUX — Avisos",{body:"Existem pendências para conferir no sistema.",icon:"/icons/icon-192.png",tag:"evolux-pendencias"})).catch(console.error)},[lista,alertas,ultimo,permissao]);
  async function decidir(id:string,decisao:"aprovar"|"recusar"){
@@ -123,7 +125,7 @@ export default function Dashboard() {
   const [relatorioDados,setRelatorioDados]=useState<Record<string,unknown>[]>([]);
   const [relatorioErro,setRelatorioErro]=useState("");
   const [relatorioCarregando,setRelatorioCarregando]=useState(false);
-  const [kpis,setKpis]=useState<{vendas:number;faturamento:number;estoque:number;produtos:number;pendentes:number|null;vencidos:number|null;alertas:number|null;recentes:{id:string;numero:number;total:number;criada_em:string}[]}|null>(null);
+  const [kpis,setKpis]=useState<{vendas:number;recebimentos:number|null;estoque:number;produtos:number;pendentes:number|null;vencidos:number|null;alertas:number|null;recentes:{id:string;numero:number;total:number;criada_em:string}[]}|null>(null);
   const [erroKpis,setErroKpis]=useState("");
   const [boletosAberto,setBoletosAberto]=useState("");
   const [backupAberto,setBackupAberto]=useState(false);
@@ -132,8 +134,8 @@ export default function Dashboard() {
   const [estoqueDados,setEstoqueDados]=useState<DadosEstoque|null>(null),[estoqueErro,setEstoqueErro]=useState("");
   const estoqueOcupado=useRef(false), estoqueFalhou=useRef(false);
   const atualizarEstoque=useCallback(async()=>{if(estoqueOcupado.current)return;estoqueOcupado.current=true;try{const t=await tokenGestao();const r=await fetchGuia('/api/estoque',{headers:{Authorization:`Bearer ${t}`},cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);setEstoqueDados(d);setEstoqueErro('');estoqueFalhou.current=false;}catch(e){estoqueFalhou.current=true;setEstoqueErro(e instanceof Error?e.message:'Falha no estoque');}finally{estoqueOcupado.current=false;}},[tokenGestao]);
-  const baixo=estoqueDados?.produtos.filter(p=>Number(p.estoque_atual)<=2).length??null;
-  const validadeAlertas=estoqueDados&&!estoqueDados.erroLotes?estoqueDados.lotes.filter(l=>diasValidade(l.validade)<=30&&Number(l.quantidade)>0&&estoqueDados.produtos.some(p=>p.id===l.produto_id&&Number(p.estoque_atual)>0)).length:null;
+  const baixo=useMemo(()=>estoqueDados?.produtos.filter(p=>Number(p.estoque_atual)<=2).length??null,[estoqueDados]);
+  const validadeAlertas=useMemo(()=>{if(!estoqueDados||estoqueDados.erroLotes)return null;const positivos=new Set(estoqueDados.produtos.filter(p=>Number(p.estoque_atual)>0).map(p=>p.id));return estoqueDados.lotes.filter(l=>diasValidade(l.validade)<=30&&Number(l.quantidade)>0&&positivos.has(l.produto_id)).length;},[estoqueDados]);
 
   const [backupOcupado,setBackupOcupado]=useState(false);
   const [backupMensagem,setBackupMensagem]=useState("");
@@ -276,18 +278,16 @@ export default function Dashboard() {
       const db=supabase;
       try{
       const hoje=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-      const mes=hoje.slice(0,7);const [ano,numeroMes]=mes.split("-").map(Number);
+      const mes=hoje.slice(0,7);
       const inicioHoje=new Date(hoje+"T00:00:00-03:00").toISOString();
       const fimHoje=new Date(new Date(inicioHoje).getTime()+86400000).toISOString();
-      const inicioMes=new Date(`${mes}-01T00:00:00-03:00`).toISOString();
-      const fimMes=new Date(Date.UTC(ano,numeroMes,1,3)).toISOString();
       const prazo=new Date(new Date(inicioHoje).getTime()+3*86400000).toISOString().slice(0,10);
-      async function vendasMes(){let total=0;for(let i=0;;i+=500){const r=await db.from("vendas").select("total").eq("empresa_id",empresaId).eq("situacao","concluida").gte("criada_em",inicioMes).lt("criada_em",fimMes).order("id").range(i,i+499);if(r.error)throw r.error;total+=r.data.reduce((a,v)=>a+Number(v.total||0),0);if(r.data.length<500)return total;}}
+      async function recebimentosMes(){try{const token=await tokenGestao();const r=await fetchGuia(`/api/financeiro?mes=${encodeURIComponent(mes)}`,{headers:{Authorization:`Bearer ${token}`},cache:"no-store"});const d=await r.json();if(!r.ok||!Array.isArray(d.fechamentos))throw Error(d.error||"Livro de Caixa indisponível");return totalLivroCaixa(d.fechamentos);}catch{return null;}}
       async function estoqueAtual(){let total=0,produtos=0;for(let i=0;;i+=500){const r=await db.from("produtos").select("estoque_atual").eq("empresa_id",empresaId).eq("ativo",true).order("id").range(i,i+499);if(r.error)throw r.error;produtos+=r.data.length;total+=r.data.reduce((a,v)=>a+Number(v.estoque_atual||0),0);if(r.data.length<500)return {total,produtos};}}
       async function boletos(){try{const token=await tokenGestao();const r=await fetchGuia("/api/boletos",{headers:{Authorization:`Bearer ${token}`},cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();const rows=(d.rows as {situacao:string;valor:number;vencimento:string}[]).filter(x=>x.situacao==="pendente");return {pendentes:rows.reduce((a,x)=>a+Number(x.valor),0),vencidos:rows.filter(x=>x.vencimento<hoje).reduce((a,x)=>a+Number(x.valor),0),alertas:rows.filter(x=>x.vencimento<=prazo).length};}catch{return {pendentes:null,vencidos:null,alertas:null};}}
-      const [dia,mesTotal,estoque,rec,b]=await Promise.all([db.from("vendas").select("id",{count:"exact",head:true}).eq("empresa_id",empresaId).eq("situacao","concluida").gte("criada_em",inicioHoje).lt("criada_em",fimHoje),vendasMes(),estoqueAtual(),db.from("vendas").select("id,numero,total,criada_em").eq("empresa_id",empresaId).eq("situacao","concluida").order("criada_em",{ascending:false}).limit(6),boletos()]);
+      const [dia,mesTotal,estoque,rec,b]=await Promise.all([db.from("vendas").select("id",{count:"exact",head:true}).eq("empresa_id",empresaId).eq("situacao","concluida").gte("criada_em",inicioHoje).lt("criada_em",fimHoje),recebimentosMes(),estoqueAtual(),db.from("vendas").select("id,numero,total,criada_em").eq("empresa_id",empresaId).eq("situacao","concluida").order("criada_em",{ascending:false}).limit(6),boletos()]);
       if(dia.error||rec.error)throw dia.error||rec.error;
-      if(ativo){setKpis({vendas:dia.count||0,faturamento:mesTotal,estoque:estoque.total,produtos:estoque.produtos,recentes:rec.data||[],...b});setErroKpis("");}
+      if(ativo){setKpis({vendas:dia.count||0,recebimentos:mesTotal,estoque:estoque.total,produtos:estoque.produtos,recentes:rec.data||[],...b});setErroKpis("");}
       }catch{if(ativo)setErroKpis("Não foi possível atualizar os indicadores. Tentaremos novamente automaticamente.");}finally{ocupado=false;}
     }
     void atualizar();const timer=window.setInterval(()=>void atualizar(),30000);window.addEventListener("focus",atualizar);return()=>{ativo=false;window.clearInterval(timer);window.removeEventListener("focus",atualizar);};
@@ -638,7 +638,7 @@ export default function Dashboard() {
         <div className="ev-kpis ev-kpis-real">
           {([
             ["cart","blue","Vendas (hoje)",kpis?.vendas,"Consultar vendas",()=>setRelatorioAberto("dia")],
-            ["wallet","green","Faturamento (mês)",kpis?moeda(kpis.faturamento):null,"Abrir relatório de vendas",()=>void abrirRelatorio("vendas")],
+            ["wallet","green","Recebimentos (mês)",kpis?.recebimentos!=null?moeda(kpis.recebimentos):null,"Abrir Livro de Caixa — fechamentos aprovados",()=>abrirJanela("livro")],
             ["box","blue","Produtos cadastrados",kpis?.produtos.toLocaleString("pt-BR"),"Produtos ativos",()=>abrirJanela("produtos")],
             ["layers","amber","Unidades em estoque",kpis?.estoque.toLocaleString("pt-BR",{maximumFractionDigits:3}),"Consultar estoque",()=>abrirJanela("produtos")],
             ["file","purple","Contas a pagar",kpis?.pendentes!=null?moeda(kpis.pendentes):null,"Gestão de boletos",()=>setBoletosAberto("todos")],

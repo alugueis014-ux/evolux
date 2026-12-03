@@ -6,7 +6,7 @@ const fail=(error:string,status=400,codigo?:string)=>NextResponse.json({error,co
 export async function POST(req:NextRequest){
  try{
   const c=await company(req);if(!c)return fail('Sessão inválida.',401);
-  const f=await validarSessaoFuncionario(req,c.user.id,c.admin);if(!f)return fail('Funcionário sem sessão válida.',403);
+  const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);if(!f)return fail('Funcionário sem sessão válida.',403);
   const b=await req.json();
   if(b.acao==='pin'){
    if(!uuid(b.administradorId)||!uuid(b.referencia)||!uuid(b.dados?.turno)||!Array.isArray(b.dados?.itens)||typeof b.pin!=='string'||b.pin.length<3||b.pin.length>64)return fail('Dados inválidos.');

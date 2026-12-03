@@ -7,7 +7,7 @@ import {validarSessaoFuncionario} from '@/lib/sessao-funcionario';
 export async function GET(req:NextRequest){
  try{
  const c=await company(req); if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
- const f=await validarSessaoFuncionario(req,c.user.id,c.admin); if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});
+ const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links); if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});
  if(req.nextUrl.searchParams.get('cadastros')==='1'){const funcionarios:unknown[]=[];const turnos:unknown[]=[];for(const [t,cols,dest] of [['evolux_funcionarios','id,nome',funcionarios],['caixa_turnos','id,numero,aberto_em',turnos]] as const){for(let o=0;;o+=500){const r=await c.admin.from(t).select(cols).eq('empresa_id',f.empresaId).order('id').range(o,o+499);if(r.error)throw r.error;dest.push(...r.data);if(r.data.length<500)break;}}return NextResponse.json({funcionarios,turnos},{headers:{'Cache-Control':'no-store'}});}
  const dbLeitura=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!, {global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
  const inicio=req.nextUrl.searchParams.get('inicio')||'', fim=req.nextUrl.searchParams.get('fim')||'';

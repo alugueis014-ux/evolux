@@ -16,7 +16,7 @@ function somarTrocas(totais:{dinheiro:number;pix:number;cartao_sem_modalidade:nu
 async function handle(req:NextRequest,method:'GET'|'POST'){
  try{
   const c=await company(req);if(!c)return fail('Sessão Supabase inválida',401);
-  const f=await validarSessaoFuncionario(req,c.user.id,c.admin);
+  const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
   if(!f)return fail('Sessão do funcionário inválida. Selecione o usuário novamente.',401);
   const body:Record<string,unknown>=method==='POST'?await req.json():{};
   const action=method==='GET'?'turno':String(body.acao||'');
@@ -35,7 +35,13 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
   if(action==='turno'){
    const {data,error}=await admin.from('caixa_turnos').select('id,numero,saldo_inicial,aberto_em,operador_id').eq('empresa_id',f.empresaId).eq('funcionario_id',f.funcionarioId).eq('situacao','aberto').maybeSingle();
    if(error)throw new Error(error.message);
-   return NextResponse.json({turno:data,funcionario:f.nome,papel:f.papel,empresaId:f.empresaId,usuarioId:c.user.id},{headers});
+   let conferencia;
+   if(data && req.nextUrl.searchParams.get('conferencia')==='1'){
+    const status=await usuario.rpc('evolux_status_caixa',{p_caixa_turno_id:data.id});
+    if(status.error)return fail(status.error.message,500);
+    conferencia=status.data;
+   }
+   return NextResponse.json({turno:data,conferencia,funcionario:f.nome,papel:f.papel,empresaId:f.empresaId,usuarioId:c.user.id},{headers});
   }
   if(action==='abertos'||action==='detalhe_aberto'){
    if(f.papel!=='administrador')return fail('Acesso restrito à administração',403);

@@ -7,7 +7,7 @@ export async function caixaIndividual(acao:string,parametros:Record<string,unkno
  const db=createClient(url,key);
  const {data:{session},error}=await db.auth.getSession();
  if(error||!session)throw new Error('Faça login novamente');
- const r=await fetchGuia('/api/caixa-individual',{method:acao==='turno'?'GET':'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:`Bearer ${session.access_token}`,'Content-Type':'application/json'},...(acao==='turno'?{}:{body:JSON.stringify({acao,...parametros})})});
+ const r=await fetchGuia('/api/caixa-individual'+(acao==='turno'&&parametros.conferencia===true?'?conferencia=1':''),{method:acao==='turno'?'GET':'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:`Bearer ${session.access_token}`,'Content-Type':'application/json'},...(acao==='turno'?{}:{body:JSON.stringify({acao,...parametros})})});
  const resposta=await r.json();
  if(!r.ok)throw new Error(resposta.error||'Falha ao consultar o caixa');
  return resposta;

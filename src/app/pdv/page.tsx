@@ -12,7 +12,7 @@ import ProdutoCadastroRapido from "./ProdutoCadastroRapido";
 import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 import {caixaIndividual} from "@/lib/caixa-individual-client";
 import {temAteDuasCasas} from "@/lib/dinheiro";
-import {observarCadastros,useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
+import {observarCadastros,useAtualizacaoCadastros,type EventoCadastro} from "@/lib/realtime-cadastros";
 import {carregarProdutosAtivos} from "@/lib/produtos-client";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -22,6 +22,12 @@ const supabase = url && key ? createClient(url, key) : null;
 type Produto = { id: string; preco_custo?: number | null; codigo: number; descricao: string; codigo_barras: string | null; preco_venda: number; estoque_atual: number; ativo: boolean };
 type Linha = { produto: Produto; quantidade: number };
 const dinheiro = (valor: number) => valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+function RelogioPDV(){
+  const [hora,setHora]=useState("");
+  useEffect(()=>{const atualizar=()=>setHora(new Date().toLocaleTimeString("pt-BR"));atualizar();const timer=window.setInterval(atualizar,1000);return()=>window.clearInterval(timer);},[]);
+  return <strong>{hora || "--:--:--"}</strong>;
+}
 
 export default function PDV() {
   const [telaVenda, setTelaVenda] = useState(false);
@@ -49,17 +55,18 @@ export default function PDV() {
     let ultimoStatus="";
     let ultimoEvento="";
     let avisoTimer:number|undefined;
+    let ultimaConsulta=0;
     setAvisoLiberacao("");
     setVerificandoConferencia(true);
     async function atualizarSituacao(){
-      if(!ativo||consultando||!supabase)return;
+      if(!ativo||consultando||!supabase||document.visibilityState!=="visible")return;
       consultando=true;
+      ultimaConsulta=Date.now();
       try{
-        const {data,error}=await supabase.rpc("evolux_status_caixa",{p_caixa_turno_id:turnoId});
-        if(error)throw error;
+        // Uma única requisição HTTP, com validação individual no servidor.
+        const resposta=await caixaIndividual("turno",{conferencia:true});
+        const data=resposta.conferencia;
         const status=String(data?.status||"");
-        // Confirma o turno ativo pelo mesmo endpoint usado na abertura do PDV.
-        const resposta=await caixaIndividual("turno");
         if(!ativo)return;
         if(resposta.turno===null){
           setTurno(atual=>atual?.id===turnoId?null:atual);
@@ -99,8 +106,9 @@ export default function PDV() {
       }
     }
     void atualizarSituacao();
-    const timer=window.setInterval(()=>void atualizarSituacao(),5000);
-    return ()=>{ativo=false;window.clearInterval(timer);window.clearTimeout(avisoTimer);};
+    const timer=window.setInterval(()=>{if(Date.now()-ultimaConsulta>=(ultimoStatus==="pendente"||!ultimoStatus?5000:10000))void atualizarSituacao();},5000);
+    window.addEventListener("focus",atualizarSituacao);window.addEventListener("online",atualizarSituacao);document.addEventListener("visibilitychange",atualizarSituacao);
+    return ()=>{ativo=false;window.clearInterval(timer);window.clearTimeout(avisoTimer);window.removeEventListener("focus",atualizarSituacao);window.removeEventListener("online",atualizarSituacao);document.removeEventListener("visibilitychange",atualizarSituacao);};
   },[turno?.id]);
 
   const [abertura, setAbertura] = useState<"pergunta"|"formulario"|null>(null);
@@ -210,7 +218,6 @@ export default function PDV() {
   }
   const [clienteBusca, setClienteBusca] = useState("");
   const [modo, setModo] = useState("1 - VENDA");
-  const [hora, setHora] = useState("");
   const [dataAtual, setDataAtual] = useState("");
   const [dataExtenso, setDataExtenso] = useState("");
   // Etapa 24.4.2: consulta somente leitura, sem alterar registros de vendas.
@@ -601,7 +608,7 @@ export default function PDV() {
   }
   useEffect(()=>{
     if(!financeiraPedido)return;let ativo=true;
-    async function consultar(){if(!ativo||financeiraLock.current||!financeiraPedido)return;financeiraLock.current=true;
+    async function consultar(){if(!ativo||financeiraLock.current||!financeiraPedido||document.visibilityState!=="visible")return;financeiraLock.current=true;
       try{const r=await apiRemota(undefined,financeiraPedido.id);if(!ativo)return;const status=r.solicitacoes[0]?.status;
         if(status==="aprovada"||status==="utilizada"){
           await apiRemota({acao:"executar_financeiro",id:financeiraPedido.id});if(!ativo)return;
@@ -615,7 +622,7 @@ export default function PDV() {
           window.alert("Operação autorizada e concluída.");
         }else if(status!=="pendente"){setFinanceiraPedido(null);setFinanceiraErro("Solicitação "+(status||"indisponível")+".");}
       }catch(e){if(ativo)setFinanceiraErro(e instanceof Error?e.message:"Falha na consulta.");}finally{financeiraLock.current=false;}}
-    const t=window.setInterval(()=>void consultar(),3000);void consultar();return()=>{ativo=false;window.clearInterval(t);};
+    const t=window.setInterval(()=>void consultar(),3000);document.addEventListener("visibilitychange",consultar);void consultar();return()=>{ativo=false;window.clearInterval(t);document.removeEventListener("visibilitychange",consultar);};
   },[financeiraPedido]);
   async function cancelarFinanceira(){if(!financeiraPedido||financeiraLock.current)return;financeiraLock.current=true;try{await apiRemota({acao:"cancelar",id:financeiraPedido.id});setFinanceiraPedido(null);setFinanceiraErro("");}catch(e){setFinanceiraErro(e instanceof Error?e.message:"Falha ao cancelar.");}finally{financeiraLock.current=false;}}
   async function solicitarRemota(){
@@ -625,7 +632,7 @@ export default function PDV() {
   }
   useEffect(()=>{
     if(!remota)return;let ativo=true;let ocupado=false;
-    async function consultar(){if(!ativo||ocupado||!remota)return;ocupado=true;
+    async function consultar(){if(!ativo||ocupado||!remota||document.visibilityState!=="visible")return;ocupado=true;
       try{const r=await apiRemota(undefined,remota.id);if(!ativo)return;const status=r.solicitacoes[0]?.status;
         if(status==="aprovada"){
           if(remota.operacao==="vender_sem_estoque"){estoqueAutorizacao.current={id:remota.id,referencia:remota.referencia};setRemota(null);setPinAcao(null);setPinValor("");setPinErro("");setErroPagamento("Autorização aprovada. Confirme o pagamento novamente.");return;}
@@ -636,7 +643,7 @@ export default function PDV() {
           setRemota(null);setPinAcao(null);setPinValor("");setPinErro("");
         }else if(status!=="pendente"){setRemota(null);setPinErro("Solicitação "+(status||"indisponível")+". Tente novamente.");}
       }catch(e){if(ativo)setPinErro(e instanceof Error?e.message:"Falha na consulta.");}finally{ocupado=false;}}
-    const timer=window.setInterval(()=>void consultar(),3000);void consultar();return()=>{ativo=false;window.clearInterval(timer);};
+    const timer=window.setInterval(()=>void consultar(),3000);document.addEventListener("visibilitychange",consultar);void consultar();return()=>{ativo=false;window.clearInterval(timer);document.removeEventListener("visibilitychange",consultar);};
   },[remota]);
   async function cancelarRemota(){if(!remota||pinProcessando)return;setPinProcessando(true);try{await apiRemota({acao:"cancelar",id:remota.id});setRemota(null);setPinErro("");}catch(e){setPinErro(e instanceof Error?e.message:"Falha ao cancelar.");}finally{setPinProcessando(false);}}
   async function pedirAutorizacao(acao:"apagar"|"pagamento"|"cancelar_lancamento"|"reduzir_quantidade"|"vender_sem_estoque",produtoId=""){
@@ -1067,10 +1074,11 @@ export default function PDV() {
     const linha=atual.carrinho.find(l=>l.produto.id===alvo.id);
     if(!linha||linha.quantidade!==alvo.anterior)throw new Error("O item mudou. Solicite novamente.");
     setCarrinho(a=>a.map(l=>l.produto.id===alvo.id&&l.quantidade===alvo.anterior?{...l,quantidade:alvo.nova}:l));
-    setItemSelecionado(alvo.id);setErro("");setEdicaoQtd(null);
+    estoqueAutorizacao.current=null;setItemSelecionado(alvo.id);setErro("");setEdicaoQtd(null);
   }
   function abrirEdicaoQtd(id:string|null){
-    if(!id||!turno||!telaVenda||trocaPDVAtiva||modalOperacao||modalCliente||modalPesquisa||produtoPendente||pinAcao||operacaoEnviada||finalizandoRef.current||caixaEmConferencia||verificandoConferencia)return;
+    if(!turno||!telaVenda||trocaPDVAtiva||modalOperacao||modalCliente||modalPesquisa||pinAcao||operacaoEnviada||finalizandoRef.current||caixaEmConferencia||verificandoConferencia||financeiraPedido||financeiraOcupada)return;
+    id=id||carrinho.at(-1)?.produto.id||null; if(!id)return;
     const l=carrinho.find(x=>x.produto.id===id);if(!l)return;
     setItemSelecionado(id);setEdicaoQtd({id,anterior:l.quantidade,turnoId:turno.id});setNovaQtd(String(l.quantidade));setErroQtd("");
   }
@@ -1085,22 +1093,53 @@ export default function PDV() {
   const [itemSelecionado, setItemSelecionado] = useState<string|null>(null);
   const [modalPesquisa, setModalPesquisa] = useState(false);
   const [produtoPendente, setProdutoPendente] = useState<Produto|null>(null);
+  const produtosRef=useRef(produtos);produtosRef.current=produtos;
   // Sincroniza catálogo sem substituir preços já lançados nem quantidades da venda.
   useEffect(()=>{
     if(!supabase||!empresaId)return;
     const db=supabase;let ativo=true;let ocupado=false;
+    // Aplica direto no catálogo local só mudanças simples de um produto já carregado (estoque, preço, código).
+    // Qualquer caso incerto devolve false e mantém a recarga completa de antes.
+    function aplicarEvento(e:EventoCadastro):boolean{
+      if(!ativo)return true;
+      if(ocupado)return false; // reconciliar novamente se um evento chegar durante a leitura
+      if(e.eventType==="DELETE"){
+        const id=String((e.old as {id?:unknown}|null)?.id??"");
+        if(!id)return false;
+        if(produtosRef.current.some(p=>p.id===id))setProdutos(a=>a.filter(p=>p.id!==id));
+        return true;
+      }
+      if(e.eventType!=="UPDATE")return false;
+      const n=e.new as Record<string,unknown>;
+      const id=typeof n.id==="string"?n.id:"";
+      const atual=id?produtosRef.current.find(p=>p.id===id):undefined;
+      if(!atual||typeof n.ativo!=="boolean")return false;
+      if(!n.ativo){setProdutos(a=>a.filter(p=>p.id!==id));return true;}
+      if(typeof n.descricao!=="string"||n.descricao!==atual.descricao)return false;
+      if(typeof n.codigo!=="number"||typeof n.preco_venda!=="number"||typeof n.estoque_atual!=="number")return false;
+      if(!(n.codigo_barras===null||typeof n.codigo_barras==="string"))return false;
+      if(!(n.preco_custo===null||typeof n.preco_custo==="number"))return false;
+      const novo:Produto={id,codigo:n.codigo,descricao:n.descricao,codigo_barras:n.codigo_barras,preco_custo:n.preco_custo,preco_venda:n.preco_venda,estoque_atual:n.estoque_atual,ativo:true};
+      setProdutos(a=>{
+        const i=a.findIndex(p=>p.id===id);if(i<0)return a;
+        const p=a[i];
+        if(p.codigo===novo.codigo&&p.codigo_barras===novo.codigo_barras&&p.preco_custo===novo.preco_custo&&p.preco_venda===novo.preco_venda&&p.estoque_atual===novo.estoque_atual&&p.ativo===novo.ativo)return a;
+        const c=a.slice();c[i]=novo;return c;
+      });
+      return true;
+    }
     async function sincronizar(){
       if(!ativo||ocupado||document.visibilityState!=="visible")return;
       ocupado=true;
       try{
         const q=await carregarProdutosAtivos(db,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");
-        if(!ativo||q.error)return;
-        setProdutos(anterior=>{const novos=(q.data||[]) as Produto[];return anterior.length===novos.length&&anterior.every((p,i)=>JSON.stringify(p)===JSON.stringify(novos[i]))?anterior:novos;});
-      }catch{ /* Mantém a última consulta válida; próxima tentativa em 5 segundos. */ }
-      finally{ocupado=false;}
+        if(!ativo)return;
+        if(q.error)throw new Error(q.error.message);
+        setProdutos(anterior=>{const novos=(q.data||[]) as Produto[];return anterior.length===novos.length&&anterior.every((p,i)=>p.id===novos[i].id&&p.codigo===novos[i].codigo&&p.descricao===novos[i].descricao&&p.codigo_barras===novos[i].codigo_barras&&p.preco_custo===novos[i].preco_custo&&p.preco_venda===novos[i].preco_venda&&p.estoque_atual===novos[i].estoque_atual&&p.ativo===novos[i].ativo)?anterior:novos;});
+      }finally{ocupado=false;}
     }
-    const parar=observarCadastros(db,empresaId,["produtos"],sincronizar,5000);
-    void sincronizar();
+    const parar=observarCadastros(db,empresaId,["produtos"],sincronizar,5000,aplicarEvento,120000);
+    void sincronizar().catch(()=>{});
     return()=>{ativo=false;parar();};
   },[empresaId]);
   useEffect(()=>{
@@ -1232,12 +1271,11 @@ export default function PDV() {
   useEffect(() => {
     const atualizar = () => {
       const agora = new Date();
-      setHora(agora.toLocaleTimeString("pt-BR"));
       setDataAtual(agora.toLocaleDateString("pt-BR"));
       setDataExtenso(agora.toLocaleDateString("pt-BR", {weekday:"long",day:"2-digit",month:"long",year:"numeric"}));
     };
     atualizar();
-    const timer = window.setInterval(atualizar, 1000);
+    const timer = window.setInterval(atualizar, 15000);
     return () => window.clearInterval(timer);
   }, []);
   // Recupera o turno já aberto ao entrar no Caixa Livre, sem abrir outro.
@@ -1254,7 +1292,7 @@ export default function PDV() {
 
   useEffect(() => {
     const atalho = (e: KeyboardEvent) => {
-      if(edicaoQtd){if(e.key==="Escape"){e.preventDefault();setEdicaoQtd(null);}else if(e.key.startsWith("F"))e.preventDefault();return;}
+      if(edicaoQtd){if(e.key==="Enter"){e.preventDefault();if(!e.repeat)void confirmarQtd();return;}if(e.key==="Escape"){e.preventDefault();setEdicaoQtd(null);}else if(e.key.startsWith("F"))e.preventDefault();return;}
       if(financeiraPedido||financeiraOcupada){e.preventDefault();return;}
       if(pinAcao){if(["Escape","F9","Delete"].includes(e.key))e.preventDefault();return;}
       if(e.key==="F10" && !e.repeat){
@@ -1325,7 +1363,7 @@ export default function PDV() {
         
         if(e.key==="F2"){e.preventDefault();if(!e.repeat){if(modalCliente){setAbaBuscaRapida("produtos");setIndiceRapido(0);}else{setModalPesquisa(false);void abrirPesquisaCliente();}}return;}
         if(e.key==="F3"){e.preventDefault();if(!e.repeat){if(modalCliente){setAbaBuscaRapida("clientes");setIndiceRapido(0);}else{setModalPesquisa(false);void abrirPesquisaCliente("clientes");}}return;}
-        if(e.key==="F6"&&!modalCliente&&!modalPesquisa&&!produtoPendente){e.preventDefault();if(!e.repeat)abrirEdicaoQtd(itemSelecionado);return;}
+        if(e.key==="F6"&&!modalCliente&&!modalPesquisa){e.preventDefault();if(!e.repeat)abrirEdicaoQtd(itemSelecionado);return;}
         // Navegação do carrinho sem retirar o foco da leitura de códigos.
         if(!modalCliente&&!modalPesquisa&&!produtoPendente&&!operacaoEnviada&&!finalizandoVenda&&
           (e.key==="ArrowUp"||e.key==="ArrowDown")&&carrinho.length&&!e.defaultPrevented){
@@ -1360,8 +1398,10 @@ export default function PDV() {
       if (e.key === "F11") { e.preventDefault(); document.getElementById("ev-modo-inicial")?.focus(); }
       if (e.key === "F12") { e.preventDefault(); document.getElementById("ev-operador-inicial")?.focus(); }
     };
+    const capturarQtd=(e:KeyboardEvent)=>{if(e.key==="F6"&&telaVenda&&!modalOperacao&&!modalCliente&&!modalPesquisa&&!trocaPDVAtiva&&!trocaPDVBuscaAberta&&!trocaPDVFinalizar&&!cadastroRapido&&!cancelamentoAberto&&!pinAcao&&!financeiraPedido&&!financeiraOcupada){e.preventDefault();e.stopPropagation();if(!e.repeat&&!edicaoQtd)abrirEdicaoQtd(itemSelecionado);}};
+    window.addEventListener("keydown", capturarQtd, true);
     window.addEventListener("keydown", atalho);
-    return () => window.removeEventListener("keydown", atalho);
+    return () => {window.removeEventListener("keydown", capturarQtd, true);window.removeEventListener("keydown", atalho);};
   }, [edicaoQtd,novaQtd,caixaEmConferencia,verificandoConferencia,financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, descontoTipo, trocaPDVOcupada, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
 
   useEffect(() => {
@@ -1770,7 +1810,7 @@ export default function PDV() {
 
     <header className="ev-novo-topo">
       <div className="ev-novo-marca"><div className="ev-novo-simbolo">E</div><div><strong>EVOLU<span>X</span></strong><small>GESTÃO EMPRESARIAL • PDV</small></div></div>
-      <div className="ev-novo-turno"><button type="button" onClick={()=>{void fetchGuia('/api/funcionarios/validar',{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('Falha ao encerrar sessão');limparSessaoGuia();window.location.assign('/selecionar-usuario')}).catch(()=>alert('Não foi possível trocar o usuário. Tente novamente.'))}} style={{background:"#fff",color:"#102c58",border:"1px solid #cbd9e9",borderRadius:9,padding:"9px 12px",fontWeight:700,cursor:"pointer"}}>Trocar usuário</button>{perfilFuncionario==="administrador"&&<button type="button" className="ev-novo-sair ev-novo-sair-topo" onClick={sairPDV} aria-label="Sair do PDV e voltar ao painel"><span aria-hidden="true">↪</span> Sair do PDV <kbd>Esc</kbd></button>}<span className="ev-novo-status"><i/> {turno ? "Caixa aberto" : "Caixa não iniciado"}</span><span>Terminal 01 • {turno ? `Turno ${String(turno.numero).padStart(2,"0")}` : "Sem turno"} • {operador}</span><strong>{hora || "--:--:--"}</strong></div>
+      <div className="ev-novo-turno"><button type="button" onClick={()=>{void fetchGuia('/api/funcionarios/validar',{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('Falha ao encerrar sessão');limparSessaoGuia();window.location.assign('/selecionar-usuario')}).catch(()=>alert('Não foi possível trocar o usuário. Tente novamente.'))}} style={{background:"#fff",color:"#102c58",border:"1px solid #cbd9e9",borderRadius:9,padding:"9px 12px",fontWeight:700,cursor:"pointer"}}>Trocar usuário</button>{perfilFuncionario==="administrador"&&<button type="button" className="ev-novo-sair ev-novo-sair-topo" onClick={sairPDV} aria-label="Sair do PDV e voltar ao painel"><span aria-hidden="true">↪</span> Sair do PDV <kbd>Esc</kbd></button>}<span className="ev-novo-status"><i/> {turno ? "Caixa aberto" : "Caixa não iniciado"}</span><span>Terminal 01 • {turno ? `Turno ${String(turno.numero).padStart(2,"0")}` : "Sem turno"} • {operador}</span><RelogioPDV/></div>
     </header>
     <div className="ev-novo-conteudo ev-m2-conteudo">
       <section className="ev-m2-hero" aria-label="Resumo do caixa">
@@ -2228,8 +2268,8 @@ export default function PDV() {
 <div className="ev-logo-empresa">{(()=>{const logo=dadosEmpresaCupom.logo_url||dadosEmpresaCupom.logomarca_url;return typeof logo==="string"&&/^https?:\/\//i.test(logo)?<img src={logo} alt={empresa}/>:<span>{empresa}</span>})()}</div><div className="ev-venda-logo">EVOLU<span>X</span></div><div className="ev-contagem-lateral"><strong>ITENS & LANÇAMENTOS</strong><span>{carrinho.length} itens • {unidades} unidades</span></div></aside><div className="ev-nova-direita">      <section className="ev-venda-info ev-venda-info-alinhada"><div className="ev-info-titulo">INFORMAÇÕES DA VENDA</div><div className="ev-info-cliente"><span>CLIENTE: </span><strong>{clienteSelecionado ? nomeCliente(clienteSelecionado) : "PARA INFORMAR PRESSIONE (F3)"}</strong></div><div className="ev-info-dados"><span>DATA<strong>{dataAtual}</strong></span><span>CONTROLE<strong>{numeroControle?numeroControle.padStart(6,"0"):"SEM CONTROLE"}</strong></span><span>TERMINAL<strong>01</strong></span><span>TURNO<strong>{turno ? String(turno.numero).padStart(2,"0") : "NÃO ABERTO"}</strong></span><span>OPERADOR<strong>{operador}</strong></span></div></section>{(()=>{const l=carrinho.find(x=>x.produto.id===itemSelecionado);if(!l)return null;const saldo=Number(l.produto.estoque_atual)-l.quantidade;return <section className="ev-destaque ev-destaque-horizontal"><div className="ev-destaque-identificacao"><div className="ev-destaque-cabecalho"><small>ITEM EM DESTAQUE</small><div className="ev-destaque-estoque"><small>RESTAM NO ESTOQUE:</small><b style={{color:saldo>0?"#087020":"#b42318"}}>{saldo}</b></div></div><strong className="ev-destaque-nome">{l.produto.descricao}</strong></div><div className="ev-destaque-calculo"><strong>{dinheiro(Number(l.produto.preco_venda))}</strong><small>UN</small><b>×</b><strong>{l.quantidade}</strong><b>=</b><strong>{dinheiro(l.quantidade*Number(l.produto.preco_venda))}</strong></div></section>})()}<section className="ev-venda-lancamentos"><div className="ev-venda-abas"><span className="ev-venda-aba-fixa">{trocaPDVAtiva?"⇄ MODO TROCA · F7":"▥ PRODUTOS"}</span></div><div className="ev-venda-itens">{trocaPDVAtiva&&trocaPDVItem&&<div className="ev-venda-linha ev-troca-pdv-devolvido" aria-label="Produto devolvido na troca">
       <div className="ev-venda-linha-topo"><strong>DEVOLUÇÃO — {String(trocaPDVItem.descricao)}</strong><span>{String(produtos.find(p=>p.id===String(trocaPDVItem.produto_id))?.codigo_barras||produtos.find(p=>p.id===String(trocaPDVItem.produto_id))?.codigo||"")}</span></div>
       <div className="ev-venda-linha-baixo"><span className="ev-venda-numero">↩</span><span className="ev-venda-calculo">− {dinheiro(Number(trocaPDVItem.preco_unitario))} <small>UN</small> <b>×</b> <span className="ev-venda-qtd-fixa">{trocaPDVQtd}</span> <b>=</b> <strong>− {dinheiro(trocaPDVValorDevolvido)}</strong></span></div>
-    </div>}{carrinho.map((l,i)=><div key={l.produto.id} className={`ev-venda-linha ${itemSelecionado===l.produto.id?"selecionado":""}`} onClick={()=>setItemSelecionado(l.produto.id)} onDoubleClick={e=>{if(!(e.target as HTMLElement).closest("button"))abrirEdicaoQtd(l.produto.id);}} title="Duplo clique ou F6 para alterar quantidade"><div className="ev-venda-linha-topo"><strong>{l.produto.descricao}</strong><span>{l.produto.codigo_barras||l.produto.codigo} <button type="button" className="ev-item-lixeira" aria-label={`Apagar ${l.produto.descricao}`} onClick={e=>{e.stopPropagation();setItemSelecionado(l.produto.id);void removerSelecionado(l.produto.id);}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></button></span></div><div className="ev-venda-linha-baixo"><span className="ev-venda-numero">{i+1}</span><span className="ev-venda-calculo">{dinheiro(Number(l.produto.preco_venda))} <small>UN</small> <b>×</b> <span className="ev-venda-qtd-fixa" aria-label={`Quantidade de ${l.produto.descricao}: ${l.quantidade}`}>{l.quantidade}</span> <b>=</b> <strong>{dinheiro(l.quantidade*Number(l.produto.preco_venda))}</strong></span></div></div>)}</div></section>
-    <div className="ev-venda-totais"><div><strong>{trocaPDVAtiva?(trocaPDVDiferenca>0?"CLIENTE PAGA":trocaPDVDiferenca<0?"CLIENTE RECEBE":"TROCA SEM DIFERENÇA"):"TOTAL DO LANÇAMENTO"}</strong><b>{dinheiro(trocaPDVAtiva?Math.abs(trocaPDVDiferenca):total)}</b></div></div>    </div></div><footer className="ev-venda-footer ev-operacoes-rodape ev-rodape-unificado"><button type="button" className="ev-acao-troca" onClick={iniciarTrocaPDV}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16m-5-5 5 5-5 5M20 17H4m5-5-5 5 5 5"/></svg></span><small>TROCA DE PRODUTOS (F7)</small></button><button type="button" className="ev-acao-apagar" onClick={()=>void removerSelecionado()} disabled={!itemSelecionado}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></span><small>APAGAR ITEM (DEL)</small></button><button type="button" className="ev-venda-concluir" disabled={!trocaPDVAtiva&&!carrinho.length} onClick={abrirPagamento}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4L19 6"/></svg></span><small>{trocaPDVAtiva?"CONFERIR TROCA (F12)":"CONCLUIR VENDA (F12)"}</small></button><button type="button" className="ev-venda-cancelar" onClick={cancelarLancamento} disabled={operacaoEnviada}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span><small>{trocaPDVAtiva?"CANCELAR TROCA (F9)":"CANCELAR LANÇAMENTO (F9)"}</small></button></footer>
+    </div>}{carrinho.map((l,i)=><div key={l.produto.id} className={`ev-venda-linha ${itemSelecionado===l.produto.id?"selecionado":""}`} onClick={()=>setItemSelecionado(l.produto.id)} onDoubleClick={e=>{if(!(e.target as HTMLElement).closest("button"))abrirEdicaoQtd(l.produto.id);}} title="Duplo clique ou F6 para alterar quantidade"><div className="ev-venda-linha-topo"><strong>{l.produto.descricao}</strong><span>{l.produto.codigo_barras||l.produto.codigo} <button type="button" className="ev-item-lixeira" aria-label={`Apagar ${l.produto.descricao}`} onClick={e=>{e.stopPropagation();setItemSelecionado(l.produto.id);void removerSelecionado(l.produto.id);}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></button></span></div><div className="ev-venda-linha-baixo"><span className="ev-venda-numero">{i+1}</span><span className="ev-venda-calculo">{dinheiro(Number(l.produto.preco_venda))} <small>UN</small> <b>×</b> <button type="button" className="ev-venda-qtd-fixa" style={{border:"1px solid #b8cbe3",borderRadius:6,background:"#eef4fc",cursor:"pointer"}} title="Alterar quantidade (F6)" aria-label={`Alterar quantidade de ${l.produto.descricao}: ${l.quantidade}`} onClick={e=>{e.stopPropagation();abrirEdicaoQtd(l.produto.id);}}>{l.quantidade}</button> <b>=</b> <strong>{dinheiro(l.quantidade*Number(l.produto.preco_venda))}</strong></span></div></div>)}</div></section>
+    <div className="ev-venda-totais"><div><strong>{trocaPDVAtiva?(trocaPDVDiferenca>0?"CLIENTE PAGA":trocaPDVDiferenca<0?"CLIENTE RECEBE":"TROCA SEM DIFERENÇA"):"TOTAL DO LANÇAMENTO"}</strong><b>{dinheiro(trocaPDVAtiva?Math.abs(trocaPDVDiferenca):total)}</b></div></div>    </div></div><footer className="ev-venda-footer ev-operacoes-rodape ev-rodape-unificado"><button type="button" className="ev-acao-editar-qtd" onClick={()=>abrirEdicaoQtd(itemSelecionado)} disabled={!itemSelecionado||trocaPDVAtiva||operacaoEnviada||caixaEmConferencia||verificandoConferencia}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3zM13 6l5 5"/></svg></span><small>EDITAR QUANTIDADE (F6)</small></button><button type="button" className="ev-acao-troca" onClick={iniciarTrocaPDV}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16m-5-5 5 5-5 5M20 17H4m5-5-5 5 5 5"/></svg></span><small>TROCA DE PRODUTOS (F7)</small></button><button type="button" className="ev-acao-apagar" onClick={()=>void removerSelecionado()} disabled={!itemSelecionado}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></span><small>APAGAR ITEM (DEL)</small></button><button type="button" className="ev-venda-concluir" disabled={!trocaPDVAtiva&&!carrinho.length} onClick={abrirPagamento}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4L19 6"/></svg></span><small>{trocaPDVAtiva?"CONFERIR TROCA (F12)":"CONCLUIR VENDA (F12)"}</small></button><button type="button" className="ev-venda-cancelar" onClick={cancelarLancamento} disabled={operacaoEnviada}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span><small>{trocaPDVAtiva?"CANCELAR TROCA (F9)":"CANCELAR LANÇAMENTO (F9)"}</small></button></footer>
     {(financeiraPedido||financeiraOcupada||financeiraErro)&&<div role="dialog" aria-modal="true" style={{position:"fixed",inset:0,zIndex:100001,background:"#071a35aa",display:"grid",placeItems:"center"}}><section style={{width:"min(460px,95%)",background:"white",borderRadius:12,overflow:"hidden",color:"#102c58"}}><header style={{background:"#102c58",color:"white",padding:16,fontWeight:700}}>Autorização remota</header><div style={{padding:20}}><p>{financeiraPedido?"Aguardando decisão do administrador...":financeiraOcupada?"Enviando solicitação...":"Solicitação não concluída."}</p>{financeiraErro&&<p role="alert">{financeiraErro}</p>}{financeiraPedido?<button type="button" onClick={()=>void cancelarFinanceira()}>Cancelar solicitação</button>:!financeiraOcupada&&<button type="button" onClick={()=>setFinanceiraErro("")}>Voltar</button>}</div></section></div>}
     {edicaoQtd&&<div role="dialog" aria-modal="true" aria-label="Alterar quantidade" style={{position:"fixed",inset:0,zIndex:99998,background:"#071a35aa",display:"grid",placeItems:"center",padding:16}}>
       <section style={{width:"min(420px,100%)",background:"white",borderRadius:14,overflow:"hidden",color:"#14243d"}}>
@@ -2675,14 +2715,15 @@ export default function PDV() {
       .ev-rapida-colunas>span:last-child,.ev-rapida-produto-linha>strong:last-child{white-space:nowrap}
       /* EVOLUX 24.6.16 — busca rápida em tabela e padrão visual do pagamento */
       .ev-rapida-colunas,.ev-rapida-resultados>.ev-rapida-produto-linha{display:grid!important;grid-template-columns:minmax(125px,1.2fr) minmax(230px,3fr) minmax(75px,.7fr) minmax(115px,1fr) minmax(120px,1.1fr)!important;gap:12px!important;align-items:center!important}
-      .ev-rapida-colunas{position:sticky;top:0;z-index:2;padding:12px 14px;background:#e8f0fb;border-bottom:1px solid #bbcee8;color:#17365d;font-size:11px;font-weight:800}
+      .ev-rapida-colunas{position:sticky;top:0;z-index:2;flex-shrink:0;padding:12px 14px;background:#e8f0fb;border-bottom:1px solid #bbcee8;color:#17365d;font-size:11px;font-weight:800}
       .ev-rapida-resultados>.ev-rapida-produto-linha{width:100%;text-align:left;padding:13px 14px!important;border:0;border-bottom:1px solid #e1e9f3;background:#fff;cursor:pointer;font-size:12px}
       .ev-rapida-resultados>.ev-rapida-produto-linha.ativo{background:#dceaff!important;box-shadow:inset 3px 0 #1a5bb1}
       .ev-rapida-produto-linha span{min-width:0;overflow-wrap:anywhere}
       .ev-rapida-produto-linha span:nth-child(n+3),.ev-rapida-produto-linha strong{text-align:right}
       .ev-rapida-produto-linha small{display:block;color:#60738d;font-size:10px;margin-top:3px}
       .ev-rapida-produto-linha strong{color:#123765;white-space:nowrap}
-      .ev-rapida-resultados{overflow:auto!important}
+      .ev-rapida-resultados{overflow:auto!important;padding-top:0;scroll-padding-top:44px;isolation:isolate}
+      .ev-rapida-resultados>.ev-rapida-produto-linha{flex-shrink:0;content-visibility:auto;contain-intrinsic-size:auto 58px}
       .ev-rapida-colunas,.ev-rapida-produto-linha{min-width:760px}
       .ev-pagamento-novo{padding:0!important;gap:9px!important;overflow-y:auto!important}
       .ev-pagamento-novo>header{position:sticky;top:0;z-index:3;display:flex!important;justify-content:space-between!important;align-items:center!important;flex-shrink:0;background:#112e59!important;padding:18px 22px!important;margin:0!important;border:0!important}
@@ -2755,7 +2796,7 @@ export default function PDV() {
 .ev-nova-lateral .ev-venda-busca{display:grid;gap:6px;flex-shrink:0}.ev-pesquisa-bloco{display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:4px;align-items:stretch}.ev-pesquisa-bloco>div{display:grid;gap:3px;min-width:0}.ev-pesquisa-bloco label{font-size:clamp(15px,1.5vw,22px);font-weight:900;color:#123c78;white-space:nowrap}.ev-pesquisa-bloco input{width:100%;min-width:0;height:48px;background:#dbe8fa;border:1px solid #83a9e0;border-radius:0;padding:5px 8px;font-size:22px;color:#123c78;font-weight:700}.ev-pesquisa-bloco input#ev-pdv-qtd{text-align:center}.ev-pesquisa-bloco button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:#dbe8fa;border:1px solid #83a9e0;color:#123c78;border-radius:0;padding:3px}.ev-pesquisa-bloco button svg{width:34px;height:34px}.ev-pesquisa-bloco button small{font-size:10px;font-weight:800}.ev-pesquisa-bloco button:disabled{opacity:.5}.ev-pesquisa-bloco.ev-pesquisa-qtd>div{gap:1px}.ev-pesquisa-bloco.ev-pesquisa-qtd label{font-size:12px;line-height:14px}.ev-pesquisa-bloco.ev-pesquisa-qtd input#ev-pdv-qtd{height:24px;font-size:15px;padding:0 5px;box-sizing:border-box}.ev-pesquisa-bloco.ev-pesquisa-qtd button{gap:0;padding:1px}.ev-pesquisa-bloco.ev-pesquisa-qtd button svg{width:17px;height:17px}.ev-pesquisa-bloco.ev-pesquisa-qtd button small{font-size:9px;line-height:10px}
 .ev-nova-grade{display:grid;grid-template-columns:clamp(270px,24vw,365px) minmax(0,1fr);flex:1;min-height:0;gap:4px;padding:4px}.ev-nova-lateral,.ev-nova-direita{display:flex;flex-direction:column;min-width:0;min-height:0;gap:5px}.ev-nova-lateral{border-right:1px solid #b8cbe4;padding-right:5px}.ev-nova-lateral .ev-venda-busca{min-height:0!important;position:relative}.ev-nova-lateral .ev-venda-input{height:42px}.ev-destaque{border:1px solid #b8cbe4;background:#edf3fc;padding:7px;display:grid;gap:5px}.ev-destaque>strong{color:#124e90;overflow-wrap:anywhere;font-size:16px}.ev-destaque-valores{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;gap:3px;font-size:11px}.ev-destaque-valores b{display:block;font-size:15px}.ev-logo-empresa{flex:1;min-height:30px;display:grid;place-items:center;overflow:hidden;text-align:center;color:#124e90}.ev-logo-empresa img{max-width:90%;max-height:100%;object-fit:contain;min-height:0}.ev-nova-lateral .ev-venda-logo{text-align:center;font-size:18px}.ev-contagem-lateral{display:grid;text-align:center;background:#edf3fc;padding:6px;gap:3px}.ev-lateral-acoes{padding:0;min-height:0}.ev-lateral-acoes .ev-venda-acoes{display:flex;flex-direction:row-reverse;width:100%;gap:4px}.ev-lateral-acoes button{min-width:0!important;flex:1;padding:5px!important}.ev-nova-direita .ev-venda-info{min-height:100px;flex-shrink:0}.ev-nova-direita .ev-venda-lancamentos{flex:1}.ev-nova-direita .ev-venda-totais{justify-content:flex-end}.ev-item-lixeira{cursor:pointer;color:#b42318!important;background:white;border:1px solid #e9b4b4;border-radius:5px;margin-left:8px;padding:2px 7px}.ev-nova-direita .ev-venda-footer{flex-shrink:0}.ev-nova-lateral .ev-pesquisa-ancora{position:relative;z-index:25}.ev-nova-lateral .ev-pdv-sugestoes{position:absolute;top:100%;left:0;right:0;z-index:30;max-height:min(270px,45vh);overflow-y:auto;box-shadow:0 8px 18px #0b245433;border-radius:0 0 8px 8px}.ev-nova-lateral .ev-pdv-sugestoes button{display:flex;flex-direction:row;justify-content:space-between;align-items:center;text-align:left;gap:8px;padding:8px;min-height:36px}.ev-nova-lateral .ev-pdv-sugestoes button span{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}.ev-nova-lateral .ev-pdv-sugestoes button strong{flex-shrink:0;white-space:nowrap}.ev-nova-lateral .ev-pdv-sugestoes button.ativo,.ev-nova-lateral .ev-pdv-sugestoes button.ativo:hover{background:#10264c;color:white}.ev-nova-lateral .ev-pdv-sugestoes button.ativo strong{color:white}.ev-nova-grade button:disabled{cursor:not-allowed}.ev-nova-grade button:not(:disabled){cursor:pointer}@media(max-width:650px){.ev-nova-grade{grid-template-columns:1fr;overflow:auto}.ev-logo-empresa{min-height:65px}.ev-nova-direita .ev-venda-lancamentos{min-height:220px}}
 
-.ev-venda-tela{min-height:0;height:100dvh;max-height:100dvh}.ev-nova-grade{overflow:hidden}.ev-nova-lateral .ev-venda-busca>strong:first-child{font-size:18px;display:block;margin:4px 0 8px}.ev-nova-lateral .ev-venda-input{height:58px}.ev-nova-lateral .ev-venda-input input{height:100%;font-size:18px}.ev-nova-direita .ev-venda-info fieldset{position:relative;padding:10px 12px;display:grid;gap:9px;min-height:112px}.ev-nova-direita .ev-venda-info legend{font-size:16px}.ev-nova-direita .ev-venda-identificacao{position:static;justify-content:flex-end;display:flex;gap:10px}.ev-nova-direita .ev-venda-dados{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ev-nova-direita .ev-venda-dados span{display:grid;gap:4px}.ev-venda-linha.selecionado{background:#112c54!important;color:white!important;box-shadow:inset 4px 0 #398cff}.ev-venda-linha.selecionado :is(strong,span,small,b){color:white!important}.ev-rodape-unificado{display:grid!important;grid-template-columns:repeat(2,minmax(0,clamp(120px,18vw,260px))) minmax(0,1fr) repeat(2,minmax(0,clamp(120px,18vw,260px)));gap:8px;padding:6px!important;flex:none;min-height:0!important}.ev-rodape-unificado .ev-venda-concluir{grid-column:4}.ev-rodape-unificado .ev-venda-cancelar{grid-column:5}@media(max-width:600px){.ev-rodape-unificado{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.ev-rodape-unificado .ev-venda-concluir,.ev-rodape-unificado .ev-venda-cancelar{grid-column:auto}}.ev-rodape-unificado button{width:100%!important;min-width:0!important;height:64px!important;margin:0!important;padding:4px!important;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border-radius:8px}.ev-rodape-unificado button span{font-size:22px}.ev-rodape-unificado button small{font-size:11px;text-align:center}.ev-nova-direita .ev-venda-lancamentos{min-height:0;overflow:hidden}.ev-nova-direita .ev-venda-itens{overflow:auto;min-height:0}.ev-nova-lateral .ev-logo-empresa{min-height:0}.ev-nova-direita .ev-venda-totais{flex-shrink:0}
+.ev-venda-tela{min-height:0;height:100dvh;max-height:100dvh}.ev-nova-grade{overflow:hidden}.ev-nova-lateral .ev-venda-busca>strong:first-child{font-size:18px;display:block;margin:4px 0 8px}.ev-nova-lateral .ev-venda-input{height:58px}.ev-nova-lateral .ev-venda-input input{height:100%;font-size:18px}.ev-nova-direita .ev-venda-info fieldset{position:relative;padding:10px 12px;display:grid;gap:9px;min-height:112px}.ev-nova-direita .ev-venda-info legend{font-size:16px}.ev-nova-direita .ev-venda-identificacao{position:static;justify-content:flex-end;display:flex;gap:10px}.ev-nova-direita .ev-venda-dados{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ev-nova-direita .ev-venda-dados span{display:grid;gap:4px}.ev-venda-linha.selecionado{background:#112c54!important;color:white!important;box-shadow:inset 4px 0 #398cff}.ev-venda-linha.selecionado :is(strong,span,small,b){color:white!important}.ev-rodape-unificado{display:grid!important;grid-template-columns:repeat(3,minmax(0,clamp(100px,12vw,175px))) minmax(0,1fr) repeat(2,minmax(0,clamp(100px,12vw,175px)));gap:8px;padding:6px!important;flex:none;min-height:0!important}.ev-rodape-unificado .ev-venda-concluir{grid-column:5}.ev-rodape-unificado .ev-venda-cancelar{grid-column:6}@media(max-width:600px){.ev-rodape-unificado{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.ev-rodape-unificado .ev-venda-concluir,.ev-rodape-unificado .ev-venda-cancelar{grid-column:auto}}.ev-rodape-unificado button{width:100%!important;min-width:0!important;height:52px!important;margin:0!important;padding:4px!important;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border-radius:8px}.ev-rodape-unificado button span{font-size:22px}.ev-rodape-unificado button small{font-size:11px;text-align:center}.ev-nova-direita .ev-venda-lancamentos{min-height:0;overflow:hidden}.ev-nova-direita .ev-venda-itens{overflow:auto;min-height:0}.ev-nova-lateral .ev-logo-empresa{min-height:0}.ev-nova-direita .ev-venda-totais{flex-shrink:0}
 /* Faixa de item selecionado: preserva os controles e o rodapé existentes. */
 .ev-nova-grade{grid-template-rows:auto auto minmax(0,1fr) auto auto;align-items:stretch}
 .ev-nova-grade>.ev-nova-lateral,.ev-nova-grade>.ev-nova-direita{display:contents}
@@ -2792,6 +2833,7 @@ export default function PDV() {
 .ev-venda-tela .ev-venda-itens .ev-venda-linha.selecionado:not(.ev-troca-pdv-devolvido){background:#123c78!important;color:#fff!important}
 .ev-venda-tela .ev-venda-totais{background:#112c54!important;border-color:#112c54!important;color:#fff!important}
 .ev-venda-tela .ev-venda-totais :is(strong,b,span){color:#fff!important}
+.ev-venda-tela .ev-rodape-unificado .ev-acao-editar-qtd{background:#e8f1ff!important;color:#1258ad!important;border-color:#9cbde9!important}
 .ev-venda-tela .ev-rodape-unificado .ev-acao-troca{background:#fff3d6!important;color:#805500!important;border-color:#e1bf72!important}
 .ev-venda-tela .ev-rodape-unificado .ev-acao-apagar{background:#fee2e2!important;color:#b91c1c!important;border-color:#efb0b0!important}
 .ev-venda-tela .ev-rodape-unificado .ev-venda-concluir{background:#087e43!important;color:#fff!important;border-color:#087e43!important}

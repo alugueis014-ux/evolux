@@ -8,7 +8,7 @@ const falha=(error:string,status=400)=>resposta({error},status);
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 async function contexto(req:NextRequest){
  const c=await company(req);if(!c)return null;
- const f=await validarSessaoFuncionario(req,c.user.id,c.admin);
+ const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
  return f?{...c,f}:null;
 }
 export async function GET(req:NextRequest){

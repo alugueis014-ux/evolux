@@ -15,7 +15,7 @@ export async function POST(req:NextRequest){
       return NextResponse.json({error:"Operação inválida."},{status:400});
     if(!c.links.some(l=>l.empresa_id===empresaId))
       return NextResponse.json({error:"Empresa não autorizada."},{status:403});
-    const operador=await validarSessaoFuncionario(req,c.user.id,c.admin);
+    const operador=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
     if(!operador||operador.empresaId!==empresaId)
       return NextResponse.json({error:"Sessão do funcionário inválida."},{status:403});
     const {data:admin,error:erroAdmin}=await c.admin.from("evolux_funcionarios")
@@ -42,7 +42,7 @@ export async function GET(req:NextRequest){
   try{
     const c=await company(req);
     if(!c)return NextResponse.json({error:"Sessão inválida."},{status:401});
-    const operador=await validarSessaoFuncionario(req,c.user.id,c.admin);
+    const operador=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
     if(!operador||!c.links.some(l=>l.empresa_id===operador.empresaId))
       return NextResponse.json({error:"Funcionário sem sessão válida."},{status:403});
     return NextResponse.json({empresaId:operador.empresaId,papel:operador.papel});
