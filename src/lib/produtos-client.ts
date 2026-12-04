@@ -40,3 +40,19 @@ export function carregarProdutosAtivos(db: SupabaseClient, empresaId: string, ca
   mapa.set(chave, atual);
   return atual;
 }
+
+// Busca sob demanda, sempre restrita à empresa. Código numérico exato tem prioridade.
+export async function pesquisarProdutos(db: SupabaseClient, empresaId: string, termo: string, ativos = true, limite = 50) {
+  const t = termo.trim();
+  if (!t) return [];
+  const campos = 'id,codigo,codigo_barras,descricao,preco_custo,preco_venda,estoque_atual,ativo';
+  const base = () => { const q = db.from('produtos').select(campos).eq('empresa_id', empresaId); return ativos ? q.eq('ativo', true) : q; };
+  const literal = (v: string) => '"' + v.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  const numero = /^\d+$/.test(t) && Number.isSafeInteger(Number(t)) && Number(t)<=2147483647;
+  const exatos = await base().or('codigo_barras.eq.'+literal(t)+(numero?',codigo.eq.'+Number(t):'')).limit(limite).abortSignal(AbortSignal.timeout(15000));
+  if(exatos.error) throw Error(exatos.error.message);
+  if(exatos.data?.length) return exatos.data;
+  const r = await base().ilike('descricao','%'+t.replace(/[%_\\]/g,c=>'\\'+c)+'%').order('descricao').order('id').limit(limite).abortSignal(AbortSignal.timeout(15000));
+  if(r.error) throw Error(r.error.message);
+  return r.data || [];
+}

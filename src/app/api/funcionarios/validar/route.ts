@@ -1,6 +1,6 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {company} from '@/lib/funcionarios-server';
-import {definirCookieFuncionario,emitirSessaoFuncionario,limparCookieFuncionario,cookieDaGuia,validarSessaoFuncionario,lerSessaoFuncionario,lerDispositivo,tokenDispositivo,COOKIE_DISPOSITIVO,idSessaoAuth} from '@/lib/sessao-funcionario';
+import {definirCookieFuncionario,emitirSessaoFuncionario,limparCookieFuncionario,cookieDaGuia,validarSessaoFuncionario,lerSessaoFuncionario,lerDispositivo,tokenDispositivo,COOKIE_DISPOSITIVO,idSessaoAuth,DURACAO_DISPOSITIVO,validadeDispositivo} from '@/lib/sessao-funcionario';
 
 export async function POST(req:NextRequest){
  try{
@@ -20,17 +20,17 @@ export async function POST(req:NextRequest){
   const {data:funcionario,error:erroFuncionario}=await c.admin.from('evolux_funcionarios')
    .select('id,papel,ativo,nome').eq('empresa_id',empresaId).eq('id',id).maybeSingle();
   if(erroFuncionario||!funcionario?.ativo||funcionario.papel!==result.perfil)return NextResponse.json({error:'Funcionário não autorizado'},{status:403});
-  const anterior=lerDispositivo(req);
+  const anterior=lerSessaoFuncionario(req)?.dispositivo;
   if(anterior){const r=await c.admin.from('evolux_dispositivos').delete().eq('id',anterior).eq('usuario_auth_id',c.user.id);if(r.error)return NextResponse.json({error:'Falha ao revogar dispositivo anterior'},{status:500});}
   let dispositivo:string|undefined;
   const response=NextResponse.json({ok:true,papel:funcionario.papel});
   response.cookies.delete('evolux_admin_dispositivo');
-  response.cookies.delete(COOKIE_DISPOSITIVO);
+  if(anterior&&lerDispositivo(req)===anterior)response.cookies.delete(COOKIE_DISPOSITIVO);
   if(body.manter===true&&funcionario.papel==='administrador'){
-   const r=await c.admin.from('evolux_dispositivos').insert({empresa_id:empresaId,funcionario_id:id,usuario_auth_id:c.user.id,expira_em:new Date(Date.now()+30*86400000).toISOString()}).select('id').single();
+   const r=await c.admin.from('evolux_dispositivos').insert({empresa_id:empresaId,funcionario_id:id,usuario_auth_id:c.user.id,expira_em:validadeDispositivo()}).select('id').single();
    if(r.error)return NextResponse.json({error:'Não foi possível registrar dispositivo'},{status:500});
    dispositivo=r.data.id;
-   response.cookies.set(COOKIE_DISPOSITIVO,tokenDispositivo(req,dispositivo!),{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:30*86400});
+   response.cookies.set(COOKIE_DISPOSITIVO,tokenDispositivo(req,dispositivo!),{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:DURACAO_DISPOSITIVO});
   }
   const token=emitirSessaoFuncionario(req,empresaId,id,c.user.id,dispositivo);
   const registro=await c.admin.from('evolux_historico_acessos').insert({empresa_id:empresaId,funcionario_id:id,nome:funcionario.nome,papel:funcionario.papel});
@@ -60,7 +60,13 @@ export async function GET(req:NextRequest){
   const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
   if(!f)return NextResponse.json({error:'Selecione o funcionário novamente'},{status:401});
   const response=NextResponse.json(f,{headers:{'Cache-Control':'no-store'}});
-  definirCookieFuncionario(req,response,emitirSessaoFuncionario(req,f.empresaId,f.funcionarioId,c.user.id,lerSessaoFuncionario(req)?.dispositivo));
+  const dispositivo=lerSessaoFuncionario(req)?.dispositivo;
+  if(dispositivo){
+   const r=await c.admin.from('evolux_dispositivos').update({expira_em:validadeDispositivo()}).eq('id',dispositivo).eq('funcionario_id',f.funcionarioId).eq('usuario_auth_id',c.user.id).gt('expira_em',new Date().toISOString()).select('id').maybeSingle();
+   if(r.error||!r.data)return NextResponse.json({error:'Dispositivo indisponível'},{status:401});
+   if(lerDispositivo(req)===dispositivo)response.cookies.set(COOKIE_DISPOSITIVO,tokenDispositivo(req,dispositivo),{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:DURACAO_DISPOSITIVO});
+  }
+  definirCookieFuncionario(req,response,emitirSessaoFuncionario(req,f.empresaId,f.funcionarioId,c.user.id,dispositivo));
   return response;
  }catch{return NextResponse.json({error:'Falha ao validar sessão'},{status:500});}
 }

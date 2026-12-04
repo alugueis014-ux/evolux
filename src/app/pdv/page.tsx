@@ -14,7 +14,7 @@ import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 import {caixaIndividual} from "@/lib/caixa-individual-client";
 import {temAteDuasCasas} from "@/lib/dinheiro";
 import {observarCadastros,useAtualizacaoCadastros,type EventoCadastro} from "@/lib/realtime-cadastros";
-import {carregarProdutosAtivos} from "@/lib/produtos-client";
+import {pesquisarProdutos} from "@/lib/produtos-client";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -149,21 +149,13 @@ export default function PDV() {
   const [consultaProdutosAberta,setConsultaProdutosAberta]=useState(false);
   const [consultaProdutosBusca,setConsultaProdutosBusca]=useState("");
   const [consultaProdutosLista,setConsultaProdutosLista]=useState<Produto[]>([]);
-  const [consultaProdutosCarregando,setConsultaProdutosCarregando]=useState(false);
+  const [consultaProdutosCarregando]=useState(false);
   const [consultaProdutosErro,setConsultaProdutosErro]=useState("");
   async function abrirConsultaProdutos(){
     setConsultaProdutosAberta(true);
     setConsultaProdutosBusca("");
     setConsultaProdutosLista([]);
     setConsultaProdutosErro("");
-    if(!supabase||!empresaId){setConsultaProdutosErro("Empresa ainda não identificada.");return;}
-    setConsultaProdutosCarregando(true);
-    try{
-      const {data,error}=await carregarProdutosAtivos(supabase,empresaId,"id,codigo,descricao,codigo_barras,preco_venda,estoque_atual,ativo");
-      if(error)throw new Error(error.message);
-      setConsultaProdutosLista((data||[]) as Produto[]);
-    }catch(e){setConsultaProdutosErro(e instanceof Error?e.message:"Não foi possível consultar os produtos.");}
-    finally{setConsultaProdutosCarregando(false);}
   }
   const consultaProdutosFiltrados=consultaProdutosLista.filter(p=>{
     const termo=consultaProdutosBusca.trim().toLocaleLowerCase("pt-BR");
@@ -254,7 +246,7 @@ export default function PDV() {
     if(!supabase||!empresaId||trocaPDVCarregando)return;
     const termo=(termoInformado??trocaPDVBusca).trim().toLocaleLowerCase("pt-BR");
     if(!termo){setTrocaPDVErro("Informe o código, código de barras ou nome do produto.");return;}
-    const candidatos=produtos.filter(p=>String(p.codigo)===termo||p.codigo_barras===termo||p.descricao.toLocaleLowerCase("pt-BR").includes(termo)).slice(0,15);
+    const candidatos=await buscarAgora(termo,15).catch(e=>{setTrocaPDVErro(String(e));return [];});
     if(!candidatos.length){setTrocaPDVErro("Produto não encontrado no cadastro.");setTrocaPDVResultados([]);return;}
     setTrocaPDVProdutoLivre(candidatos.length===1?candidatos[0]:null);
     setTrocaPDVCarregando(true);setTrocaPDVErro("");
@@ -449,7 +441,7 @@ export default function PDV() {
       setCancelamentoSucesso(`Venda #${numero} cancelada. Estoque devolvido; estorno financeiro pendente.`);setAutorizacaoCancelamentoAberta(false);setCancelamentoAutorizado(false);setCancelamentoVenda(null);
       setHistoricoVendas(atuais=>atuais.map(v=>String(v.id)===String(cancelamentoVenda.id)?{...v,situacao:"cancelada"}:v));
       // Os produtos exibidos na tela de venda devem ser recarregados do banco.
-      if(empresaId){const consulta=await carregarProdutosAtivos(supabase,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");if(!consulta.error)setProdutos((consulta.data||[]) as Produto[]);}
+      void atualizarProdutosUsados();
     }catch(e){setCancelamentoErro(e instanceof Error?e.message:"Falha ao cancelar. Verifique a situação da venda antes de tentar novamente.");}
     finally{setCancelamentoSalvando(false);setAdminCancelamentoPin("");}
   }
@@ -486,6 +478,10 @@ export default function PDV() {
     else setTrocaSaldo((data||[]) as Record<string,unknown>[]);
     setTrocaCarregando(false);
   }
+  const [resultadosRapidos,setResultadosRapidos]=useState<Produto[]>([]);
+  const [resultadosVenda,setResultadosVenda]=useState<Produto[]>([]);
+  const [resultadosCatalogo,setResultadosCatalogo]=useState<Produto[]>([]);
+  const [resultadosTroca,setResultadosTroca]=useState<Produto[]>([]);
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const trocaDevolvidos=trocaSaldo.filter(i=>Number(trocaQuantidades[String(i.venda_item_id)]||0)>0).map(i=>({
     venda_item_id:String(i.venda_item_id),quantidade:Number(trocaQuantidades[String(i.venda_item_id)]),
@@ -504,7 +500,7 @@ export default function PDV() {
     !(trocaDiferenca<0&&trocaDestino==="credito"&&!cancelamentoVenda?.cliente_id)&&
     !(trocaDiferenca>0&&!turno)&&!(trocaDiferenca<0&&trocaDestino==="reembolso"&&trocaForma==="dinheiro"&&!turno);
   const trocaBuscaNormalizada=trocaBuscaProduto.trim().toLocaleLowerCase("pt-BR");
-  const trocaSugestoes=trocaBuscaNormalizada?produtos.filter(p=>
+  const trocaSugestoes=trocaBuscaNormalizada?resultadosTroca.filter(p=>
     String(p.codigo)===trocaBuscaNormalizada || (p.codigo_barras||"").toLowerCase()===trocaBuscaNormalizada ||
     p.descricao.toLocaleLowerCase("pt-BR").includes(trocaBuscaNormalizada) ||
     String(p.codigo).includes(trocaBuscaNormalizada) || (p.codigo_barras||"").includes(trocaBuscaNormalizada)
@@ -522,11 +518,12 @@ export default function PDV() {
     // Ao escolher uma sugestão, o item já entra na troca e no cálculo financeiro.
     adicionarProdutoTrocaSelecionado(p);
   }
-  function localizarCodigoTroca(){
+  async function localizarCodigoTroca(){
     const termo=trocaBuscaProduto.trim();
-    const exato=produtos.find(p=>String(p.codigo)===termo||(p.codigo_barras||"")===termo);
+    const lista=await buscarAgora(termo).catch(e=>{setTrocaErro(String(e));return [];});
+    const exato=lista.find(p=>String(p.codigo)===termo||(p.codigo_barras||"")===termo);
     if(exato){adicionarProdutoTrocaSelecionado(exato);return;}
-    if(trocaSugestoes.length===1){adicionarProdutoTrocaSelecionado(trocaSugestoes[0]);return;}
+    if(lista.length===1){adicionarProdutoTrocaSelecionado(lista[0]);return;}
     setTrocaErro(trocaSugestoes.length?"Selecione o produto nos resultados da pesquisa.":"Produto não encontrado. Confira o código ou a descrição.");
     setTrocaSugestoesAbertas(true);
   }
@@ -550,8 +547,7 @@ export default function PDV() {
       if(error){const erroNovo=new Error(error.message) as Error&{codigo?:string};erroNovo.codigo=error.code;throw erroNovo;}
       if(!data?.sucesso)throw new Error("O banco não confirmou a operação. Consulte as trocas antes de tentar novamente.");
       setTrocaSucesso(`Troca registrada! Código ${String(data.troca_id).slice(0,8)}. ${trocaDiferenca<0?(trocaDestino==="credito"?"Crédito gerado.":"Reembolso pendente de confirmação."):trocaDiferenca>0?"Diferença registrada.":"Sem diferença financeira."}`);
-      const consulta=await carregarProdutosAtivos(supabase,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");
-      if(!consulta.error)setProdutos((consulta.data||[]) as Produto[]);
+      void atualizarProdutosUsados();
     }catch(e){
       setTrocaErro(e instanceof Error?e.message:"Não foi possível registrar a troca.");
       if((e as {codigo?:string})?.codigo==="P0001"){trocaChaveRef.current=null;trocaBloqueadaRef.current=false;}
@@ -618,7 +614,7 @@ export default function PDV() {
             setCancelamentoResultados(a=>a.map(v=>String(v.id)===financeiraPedido.referencia?{...v,situacao:"cancelada"}:v));
             setHistoricoVendas(a=>a.map(v=>String(v.id)===financeiraPedido.referencia?{...v,situacao:"cancelada"}:v));
             setCancelamentoVenda(null);setCancelamentoAutorizado(false);setCancelamentoSucesso("Venda cancelada. Estoque devolvido; estorno pendente.");
-            if(supabase&&empresaId){const q=await carregarProdutosAtivos(supabase,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");if(!q.error&&ativo)setProdutos((q.data||[]) as Produto[]);}
+            void atualizarProdutosUsados();
           }else{setCorrecaoVenda(null);setPagamentoCredencial(null);setHistoricoDetalhe(null);void carregarHistorico();}
           window.alert("Operação autorizada e concluída.");
         }else if(status!=="pendente"){setFinanceiraPedido(null);setFinanceiraErro("Solicitação "+(status||"indisponível")+".");}
@@ -1102,6 +1098,7 @@ export default function PDV() {
   const [itemSelecionado, setItemSelecionado] = useState<string|null>(null);
   const [modalPesquisa, setModalPesquisa] = useState(false);
   const [produtoPendente, setProdutoPendente] = useState<Produto|null>(null);
+  const idsEmUso=useRef<string[]>([]);idsEmUso.current=Array.from(new Set([...carrinho.map(l=>l.produto.id),...trocaNovos.map(n=>n.produto_id),...(produtoPendente?[produtoPendente.id]:[])]));
   const produtosRef=useRef(produtos);produtosRef.current=produtos;
   // Sincroniza catálogo sem substituir preços já lançados nem quantidades da venda.
   useEffect(()=>{
@@ -1141,14 +1138,11 @@ export default function PDV() {
       if(!ativo||ocupado||document.visibilityState!=="visible")return;
       ocupado=true;
       try{
-        const q=await carregarProdutosAtivos(db,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");
-        if(!ativo)return;
-        if(q.error)throw new Error(q.error.message);
-        setProdutos(anterior=>{const novos=(q.data||[]) as Produto[];return anterior.length===novos.length&&anterior.every((p,i)=>p.id===novos[i].id&&p.codigo===novos[i].codigo&&p.descricao===novos[i].descricao&&p.codigo_barras===novos[i].codigo_barras&&p.preco_custo===novos[i].preco_custo&&p.preco_venda===novos[i].preco_venda&&p.estoque_atual===novos[i].estoque_atual&&p.ativo===novos[i].ativo)?anterior:novos;});
+        await atualizarProdutosUsados();
       }finally{ocupado=false;}
     }
     const parar=observarCadastros(db,empresaId,["produtos"],sincronizar,5000,aplicarEvento,120000);
-    void sincronizar().catch(()=>{});
+
     return()=>{ativo=false;parar();};
   },[empresaId]);
   useEffect(()=>{
@@ -1204,21 +1198,18 @@ export default function PDV() {
   });
   async function atualizarBuscaRapida(){
     if(!supabase||!empresaId)return;
-    const [p,c]=await Promise.all([
-      carregarProdutosAtivos(supabase,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo"),
-      supabase.from("clientes").select("*").eq("empresa_id",empresaId).eq("ativo",true).limit(500)
-    ]);
-    if(p.error)setErro("Não foi possível atualizar produtos: "+p.error.message);
-    else setProdutos((p.data||[]) as Produto[]);
+    const c=await supabase.from("clientes").select("*").eq("empresa_id",empresaId).eq("ativo",true).limit(500);
     if(c.error)setErroCliente("Não foi possível atualizar clientes: "+c.error.message);
     else setClientes((c.data||[]) as Record<string,unknown>[]);
     setBuscaRapida("");setIndiceRapido(0);
   }
-   const produtosRapidos = useMemo(()=>produtos.filter(p=>[p.descricao,String(p.codigo),p.codigo_barras||""].some(v=>v.toLowerCase().includes(buscaRapida.trim().toLowerCase()))).sort((a,b)=>ordemRapida==="codigo"?a.codigo-b.codigo:a.descricao.localeCompare(b.descricao,"pt-BR")),[produtos,buscaRapida,ordemRapida]);
+   const produtosRapidos = useMemo(()=>resultadosRapidos.slice().sort((a,b)=>ordemRapida==="codigo"?a.codigo-b.codigo:a.descricao.localeCompare(b.descricao,"pt-BR")),[resultadosRapidos,ordemRapida]);
    const clientesRapidos = useMemo(()=>clientes.filter(c=>[nomeCliente(c),identificacaoCliente(c),String(c.codigo||""),String(c.telefone||""),String(c.email||"")].some(v=>v.toLowerCase().includes(buscaRapida.trim().toLowerCase()))).sort((a,b)=>ordemRapida==="codigo"?String(a.codigo||"").localeCompare(String(b.codigo||"")):nomeCliente(a).localeCompare(nomeCliente(b),"pt-BR")),[clientes,buscaRapida,ordemRapida]);
-   function confirmarProdutoBuscaRapida(){
+   async function confirmarProdutoBuscaRapida(){
      if(abaBuscaRapida!=="produtos")return;
-     const p=produtosRapidos[Math.min(indiceRapido,produtosRapidos.length-1)];
+     const lista=await buscarAgora(buscaRapida).catch(e=>{setErroCliente(String(e));return [];});
+     const ordenados=lista.slice().sort((a,b)=>ordemRapida==="codigo"?a.codigo-b.codigo:a.descricao.localeCompare(b.descricao,"pt-BR"));
+     const p=lista.find(x=>String(x.codigo)===buscaRapida.trim()||x.codigo_barras===buscaRapida.trim())||ordenados[Math.min(indiceRapido,ordenados.length-1)];
      if(!p)return;
      prepararProduto(p);
      setModalCliente(false);
@@ -1473,11 +1464,43 @@ export default function PDV() {
     return () => { ativo = false; };
   }, []);
 
-  const encontrados = useMemo(() => {
-    const termo = busca.trim().toLocaleLowerCase("pt-BR");
-    if (!termo) return [];
-    return produtos.filter(p => p.descricao.toLocaleLowerCase("pt-BR").includes(termo) || String(p.codigo).includes(termo) || (p.codigo_barras || "").includes(termo)).sort((a,b)=>a.descricao.localeCompare(b.descricao,"pt-BR"));
-  }, [busca, produtos]);
+  const encontrados = resultadosVenda.filter(p=>!!busca.trim()&&(p.descricao.toLowerCase().includes(busca.trim().toLowerCase())||String(p.codigo)===busca.trim()||p.codigo_barras===busca.trim()));
+  async function buscarAgora(termo:string,limite=50):Promise<Produto[]> {
+    if(!supabase||!empresaId||!termo.trim())return [];
+    const lista=await pesquisarProdutos(supabase,empresaId,termo,true,limite) as Produto[];
+    setProdutos(a=>Array.from(new Map([...a,...lista].map(p=>[p.id,p])).values()));
+    return lista;
+  }
+  async function atualizarProdutosUsados(){
+    if(!supabase||!empresaId)return;
+    const ids=idsEmUso.current;
+    if(!ids.length)return;
+    const db=supabase;
+    for(let i=0;i<ids.length;i+=100){
+      const r=await db.from("produtos").select("id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo").eq("empresa_id",empresaId).in("id",ids.slice(i,i+100));
+      if(r.error)continue;
+      const mapa=new Map((r.data as Produto[]).map(p=>[p.id,p]));
+      setProdutos(a=>a.map(p=>mapa.get(p.id)||p));
+    }
+  }
+  function usePesquisaLocal(termo:string,aberta:boolean, setter:(p:Produto[])=>void){
+    useEffect(()=>{let ativo=true;setter([]);if(!aberta||!termo.trim()||!empresaId)return;
+      const timer=setTimeout(()=>{void buscarAgora(termo).then(r=>{if(ativo)setter(r);}).catch(e=>{if(ativo)setErro(String(e));});},300);
+      return()=>{ativo=false;clearTimeout(timer);};
+    },[termo,aberta,empresaId]);
+  }
+  usePesquisaLocal(busca,telaVenda||modalPesquisa,setResultadosVenda);
+  usePesquisaLocal(buscaRapida,modalCliente&&abaBuscaRapida==="produtos",setResultadosRapidos);
+  usePesquisaLocal(trocaPDVCatalogoFiltro,trocaPDVCatalogoAberto,setResultadosCatalogo);
+  usePesquisaLocal(trocaBuscaProduto,trocaSugestoesAbertas,setResultadosTroca);
+  usePesquisaLocal(consultaProdutosBusca,consultaProdutosAberta,setConsultaProdutosLista);
+  const leituraOcupada=useRef(false);
+  async function confirmarBuscaVenda(termo:string, direto=false){
+    if(leituraOcupada.current)return;leituraOcupada.current=true;
+    try{const lista=await buscarAgora(termo);const exato=lista.find(x=>String(x.codigo)===termo||x.codigo_barras===termo);const produto=exato||lista[Math.min(selecionado,lista.length-1)];
+      if(produto){if(exato||direto)adicionarProdutoDireto(produto,Number(quantidadePendente));else prepararProduto(produto);}else setErro("Produto não encontrado.");
+    }catch(e){setErro(String(e));}finally{leituraOcupada.current=false;}
+  }
   const total = carrinho.reduce((s, l) => s + Number(l.produto.preco_venda) * l.quantidade, 0);
   const unidades = carrinho.reduce((s, l) => s + l.quantidade, 0);
   const totalCentavos = Math.round(total*100);
@@ -1791,7 +1814,7 @@ export default function PDV() {
       if(!data?.sucesso)throw new Error("Resultado incerto. Consulte o administrador antes de repetir.");
       trocaPDVChave.current=null;limparPagamentoTroca();setTrocaPDVFinalizar(false);setTrocaPDVAtiva(false);setTrocaPDVItem(null);setTrocaPDVVenda(null);setCarrinho([]);setTelaVenda(false);
       window.alert("Troca registrada: "+String(data.troca_id));
-      const q=await carregarProdutosAtivos(supabase,empresaId,"id,codigo,descricao,codigo_barras,preco_custo,preco_venda,estoque_atual,ativo");if(!q.error)setProdutos((q.data||[]) as Produto[]);
+      void atualizarProdutosUsados();
     }catch(e){setTrocaErroPagamento((e instanceof Error?e.message:"Falha na troca")+(trocaPDVChave.current?" — Consulte o administrador antes de repetir.":""));}
     finally{trocaPDVLock.current=false;setTrocaPDVOcupada(false);}
   }
@@ -2192,7 +2215,7 @@ export default function PDV() {
                 <div><small style={{display:"block",color:"#64748b"}}>Preço de venda</small><strong style={{color:"#102c58"}}>{dinheiro(Number(p.preco_venda))}</strong></div>
                 <div><small style={{display:"block",color:"#64748b"}}>Estoque</small><strong style={{color:"#102c58"}}>{Number(p.estoque_atual).toLocaleString("pt-BR")} un.</strong></div>
               </div>)}
-              {!consultaProdutosFiltrados.length&&!consultaProdutosErro&&<p>Nenhum produto encontrado.</p>}
+              {!consultaProdutosFiltrados.length&&!consultaProdutosErro&&<p>{consultaProdutosBusca.trim()?"Nenhum produto encontrado.":"Informe um produto para pesquisar."}</p>}
             </div>}
         </div>
       </section>
@@ -2273,20 +2296,18 @@ export default function PDV() {
               e.preventDefault();
               const termo=e.currentTarget.value.trim().toLocaleLowerCase("pt-BR");
               if(produtoPendente){confirmarProduto();return;}if(!termo)return;
-              const exato=produtos.find(x=>String(x.codigo)===termo||(x.codigo_barras||"")===termo);
-              const produto=exato||encontrados[Math.min(selecionado,encontrados.length-1)];
-              if(produto){if(exato)adicionarProdutoDireto(produto,Number(quantidadePendente));else prepararProduto(produto);}
-              else {setErro("Produto não encontrado.");setBusca("");}
+              void confirmarBuscaVenda(termo);
+
             }
             if(e.key==="ArrowDown"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.min(n+1,Math.max(0,encontrados.length-1)));}
             if(e.key==="ArrowUp"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.max(0,n-1));}
           }}/></div><button type="button" onClick={()=>void abrirPesquisaCliente()} aria-label="Buscar produtos e clientes (F2)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><small>(F2)</small></button>
-{!produtoPendente && busca.trim() && !produtos.some(p=>String(p.codigo)===busca.trim()||p.codigo_barras===busca.trim()) && <div className="ev-pdv-sugestoes" role="listbox" aria-label="Produtos encontrados">
+{!produtoPendente && busca.trim() && !encontrados.some(p=>String(p.codigo)===busca.trim()||p.codigo_barras===busca.trim()) && <div className="ev-pdv-sugestoes" role="listbox" aria-label="Produtos encontrados">
             {encontrados.length ? encontrados.map((p,i)=><button type="button" key={p.id} className={i===selecionado?"ativo":""} onClick={()=>prepararProduto(p)}>
               <span>{p.descricao}</span><strong>{dinheiro(Number(p.preco_venda))}</strong>
             </button>) : <span className="ev-pdv-sem-resultados">Nenhum produto encontrado</span>}
           </div>}</div>
-<div className="ev-pesquisa-bloco ev-pesquisa-qtd"><div><label htmlFor="ev-pdv-qtd">QUANTIDADE</label><input id="ev-pdv-qtd" ref={quantidadeRef} inputMode="numeric" value={quantidadePendente} onFocus={e=>e.currentTarget.select()} onChange={e=>setQuantidadePendente(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(produtoPendente)confirmarProduto();else buscaRef.current?.focus();}}}/></div><button type="button" disabled={operacaoEnviada||(!produtoPendente&&!busca.trim())} onClick={()=>{if(produtoPendente){confirmarProduto();return;}const termo=busca.trim().toLocaleLowerCase("pt-BR");const produto=produtos.find(x=>String(x.codigo)===termo||(x.codigo_barras||"")===termo)||encontrados[Math.min(selecionado,encontrados.length-1)];if(produto)adicionarProdutoDireto(produto,Number(quantidadePendente));else setErro("Produto não encontrado.");}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M2 3h3l3 12h12l2-9H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="19" cy="20" r="1.5"/><path d="M14 7v6m-3-3h6"/></svg><small>ADICIONAR</small></button></div>
+<div className="ev-pesquisa-bloco ev-pesquisa-qtd"><div><label htmlFor="ev-pdv-qtd">QUANTIDADE</label><input id="ev-pdv-qtd" ref={quantidadeRef} inputMode="numeric" value={quantidadePendente} onFocus={e=>e.currentTarget.select()} onChange={e=>setQuantidadePendente(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(produtoPendente)confirmarProduto();else buscaRef.current?.focus();}}}/></div><button type="button" disabled={operacaoEnviada||(!produtoPendente&&!busca.trim())} onClick={()=>{if(produtoPendente){confirmarProduto();return;}void confirmarBuscaVenda(busca.trim(),true);}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M2 3h3l3 12h12l2-9H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="19" cy="20" r="1.5"/><path d="M14 7v6m-3-3h6"/></svg><small>ADICIONAR</small></button></div>
 
           {erro && <div className="ev-pdv-erro" role="alert">{erro}</div>}
       </section>
@@ -2343,7 +2364,7 @@ export default function PDV() {
       {!trocaPDVItem?<><p>Digite ou bipe o código do produto devolvido. Selecione a venda original correspondente.</p>
       <div className="ev-troca-pdv-campo"><label htmlFor="ev-troca-pdv-codigo">Produto para devolução</label><div className="ev-troca-pdv-pesquisa"><input id="ev-troca-pdv-codigo" autoFocus value={trocaPDVBusca} onChange={e=>{setTrocaPDVBusca(e.target.value);setTrocaPDVErro("");}} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void pesquisarProdutoDevolvido();}}} placeholder="Bipe o código e pressione Enter ou use F2 para pesquisar"/><button type="button" className="ev-troca-pdv-buscar" onClick={()=>{setTrocaPDVCatalogoFiltro(trocaPDVBusca.trim());setTrocaPDVCatalogoAberto(true);}} disabled={trocaPDVCarregando}>⌕ Buscar (F2)</button></div></div>
       
-      {trocaPDVCatalogoAberto&&<div className="ev-troca-pdv-catalogo-fundo"><section className="ev-troca-pdv-catalogo" role="dialog" aria-modal="true" aria-label="Pesquisar produtos cadastrados"><header><div><small>EVOLUX · CATÁLOGO</small><h3>Pesquisar produtos</h3></div><button type="button" onClick={()=>setTrocaPDVCatalogoAberto(false)} aria-label="Fechar pesquisa">✕</button></header><div className="ev-troca-pdv-catalogo-corpo"><label htmlFor="ev-troca-catalogo-filtro">Nome, código interno ou código de barras</label><input id="ev-troca-catalogo-filtro" autoFocus value={trocaPDVCatalogoFiltro} onChange={e=>setTrocaPDVCatalogoFiltro(e.target.value)} placeholder="Digite para filtrar os produtos..."/><p>Selecione um produto para localizar as vendas originais correspondentes.</p><div className="ev-troca-pdv-catalogo-lista">{produtos.filter(p=>{const t=trocaPDVCatalogoFiltro.trim().toLocaleLowerCase("pt-BR");return !t||p.descricao.toLocaleLowerCase("pt-BR").includes(t)||String(p.codigo).includes(t)||(p.codigo_barras||"").toLocaleLowerCase("pt-BR").includes(t);}).slice(0,80).map(p=><button type="button" key={p.id} onClick={()=>{setTrocaPDVCatalogoAberto(false);setTrocaPDVBusca(String(p.codigo));setTrocaPDVProdutoLivre(p);setTrocaPDVResultados([]);void pesquisarProdutoDevolvido(String(p.codigo));}}><span><strong>{p.descricao}</strong><small>Cód. {p.codigo} · EAN {p.codigo_barras||"não informado"}</small></span><span className="ev-troca-pdv-catalogo-valor">{dinheiro(Number(p.preco_venda))}</span></button>)}</div></div><footer><span>Exibindo até 80 produtos. Refine a pesquisa para localizar outros.</span><button type="button" onClick={()=>setTrocaPDVCatalogoAberto(false)}>Fechar</button></footer></section></div>}
+      {trocaPDVCatalogoAberto&&<div className="ev-troca-pdv-catalogo-fundo"><section className="ev-troca-pdv-catalogo" role="dialog" aria-modal="true" aria-label="Pesquisar produtos cadastrados"><header><div><small>EVOLUX · CATÁLOGO</small><h3>Pesquisar produtos</h3></div><button type="button" onClick={()=>setTrocaPDVCatalogoAberto(false)} aria-label="Fechar pesquisa">✕</button></header><div className="ev-troca-pdv-catalogo-corpo"><label htmlFor="ev-troca-catalogo-filtro">Nome, código interno ou código de barras</label><input id="ev-troca-catalogo-filtro" autoFocus value={trocaPDVCatalogoFiltro} onChange={e=>setTrocaPDVCatalogoFiltro(e.target.value)} placeholder="Digite para filtrar os produtos..."/><p>Selecione um produto para localizar as vendas originais correspondentes.</p><div className="ev-troca-pdv-catalogo-lista">{resultadosCatalogo.filter(p=>{const t=trocaPDVCatalogoFiltro.trim().toLocaleLowerCase("pt-BR");return !t||p.descricao.toLocaleLowerCase("pt-BR").includes(t)||String(p.codigo).includes(t)||(p.codigo_barras||"").toLocaleLowerCase("pt-BR").includes(t);}).slice(0,80).map(p=><button type="button" key={p.id} onClick={()=>{setTrocaPDVCatalogoAberto(false);setTrocaPDVBusca(String(p.codigo));setTrocaPDVProdutoLivre(p);setTrocaPDVResultados([]);void pesquisarProdutoDevolvido(String(p.codigo));}}><span><strong>{p.descricao}</strong><small>Cód. {p.codigo} · EAN {p.codigo_barras||"não informado"}</small></span><span className="ev-troca-pdv-catalogo-valor">{dinheiro(Number(p.preco_venda))}</span></button>)}</div></div><footer><span>Exibindo até 80 produtos. Refine a pesquisa para localizar outros.</span><button type="button" onClick={()=>setTrocaPDVCatalogoAberto(false)}>Fechar</button></footer></section></div>}
       <div className="ev-troca-pdv-sem-venda" style={{marginTop:14,padding:14,border:"1px solid #c8d8ee",borderRadius:10,background:"#f4f8ff"}}>
         <strong style={{display:"block",marginBottom:6}}>Cliente sem comprovante?</strong>
         <p style={{margin:"0 0 10px",fontSize:13,color:"#435777"}}>Selecione o produto cadastrado e continue sem vincular uma venda anterior. O preço atual será usado apenas como referência.</p>
@@ -2476,13 +2497,13 @@ export default function PDV() {
     {modalCliente&&<div className="ev-venda-overlay"><section className="ev-busca-rapida" role="dialog" aria-modal="true" aria-label="Busca rápida de produtos e clientes" onKeyDown={e=>{if(e.key==="Enter"&&abaBuscaRapida==="produtos"&&!(e.target as HTMLElement).closest("button")){e.preventDefault();confirmarProdutoBuscaRapida();}}}>
       <header className="ev-rapida-titulo"><strong>Busca Rápida</strong><button type="button" onClick={fecharBuscaRapida} aria-label="Fechar busca">×</button></header>
       <nav className="ev-rapida-abas"><button type="button" disabled={buscaClienteCrediario} className={abaBuscaRapida==="produtos"?"ativo":""} onClick={()=>{setAbaBuscaRapida("produtos");setIndiceRapido(0)}}>▥ Produtos (F2)</button><button type="button" className={abaBuscaRapida==="clientes"?"ativo":""} onClick={()=>{setAbaBuscaRapida("clientes");setIndiceRapido(0)}}>♙ Clientes (F3)</button><label>Ordenação <select value={ordemRapida} onChange={e=>setOrdemRapida(e.target.value)}><option value="nome">por NOME</option><option value="codigo">por CÓDIGO</option></select></label></nav>
-      <div className="ev-rapida-filtros"><label>{abaBuscaRapida==="produtos"?"Digite a descrição ou código do produto":"Digite o nome ou documento do cliente"}<input key={abaBuscaRapida} autoFocus value={buscaRapida} onChange={e=>{setBuscaRapida(e.target.value);setIndiceRapido(0)}} placeholder={abaBuscaRapida==="produtos"?"Descrição, código interno ou código de barras":"Nome, código, CPF/CNPJ, telefone ou e-mail"} onKeyDown={e=>{if(e.key==="ArrowDown"){e.preventDefault();setIndiceRapido(i=>i+1)}if(e.key==="ArrowUp"){e.preventDefault();setIndiceRapido(i=>Math.max(0,i-1))}if(e.key==="Enter"){e.preventDefault();if(abaBuscaRapida==="produtos")confirmarProdutoBuscaRapida();else {const c=clientesRapidos[Math.min(indiceRapido,clientesRapidos.length-1)];if(c)escolherClienteRapido(c);}}}}/></label></div>
+      <div className="ev-rapida-filtros"><label>{abaBuscaRapida==="produtos"?"Digite a descrição ou código do produto":"Digite o nome ou documento do cliente"}<input key={abaBuscaRapida} autoFocus value={buscaRapida} onChange={e=>{setBuscaRapida(e.target.value);setIndiceRapido(0)}} placeholder={abaBuscaRapida==="produtos"?"Descrição, código interno ou código de barras":"Nome, código, CPF/CNPJ, telefone ou e-mail"} onKeyDown={e=>{if(e.key==="ArrowDown"){e.preventDefault();setIndiceRapido(i=>i+1)}if(e.key==="ArrowUp"){e.preventDefault();setIndiceRapido(i=>Math.max(0,i-1))}if(e.key==="Enter"){e.preventDefault();e.stopPropagation();if(abaBuscaRapida==="produtos")confirmarProdutoBuscaRapida();else {const c=clientesRapidos[Math.min(indiceRapido,clientesRapidos.length-1)];if(c)escolherClienteRapido(c);}}}}/></label></div>
       <div className="ev-rapida-resultados">{abaBuscaRapida==="produtos" ? <>
         <div className="ev-rapida-colunas" aria-hidden="true"><span>EAN</span><span>DESCRIÇÃO DO PRODUTO</span><span>ESTOQUE</span><span>CUSTO UNIT.</span><span>PREÇO DE VENDA</span></div>
         {produtosRapidos.map((p,i)=><button type="button" key={p.id} className={"ev-rapida-produto-linha "+(i===indiceRapido?"ativo":"")} aria-selected={i===indiceRapido} onClick={()=>setIndiceRapido(i)} onDoubleClick={()=>{setIndiceRapido(i);prepararProduto(p);setModalCliente(false);}} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();prepararProduto(p);setModalCliente(false);}if(e.key==="ArrowDown"){e.preventDefault();e.stopPropagation();setIndiceRapido(Math.min(i+1,produtosRapidos.length-1));}if(e.key==="ArrowUp"){e.preventDefault();e.stopPropagation();setIndiceRapido(Math.max(0,i-1));}}}><span title={p.codigo_barras||""}>{p.codigo_barras||"—"}</span><span title={p.descricao}>{p.descricao}<small>Cód. {p.codigo}</small></span><span>{Number(p.estoque_atual).toLocaleString("pt-BR")}</span><span>{p.preco_custo==null?"—":dinheiro(Number(p.preco_custo))}</span><strong>{dinheiro(Number(p.preco_venda))}</strong></button>)}
         {!produtosRapidos.length&&<p>Nenhum produto encontrado.</p>}
       </> : <>{erroCliente&&<p role="alert">{erroCliente}</p>}{carregandoClientes?<p>Carregando clientes...</p>:clientesRapidos.map((c,i)=><button type="button" key={String(c.id||i)} className={i===indiceRapido?"ativo":""} onMouseEnter={()=>setIndiceRapido(i)} onFocus={()=>setIndiceRapido(i)} onClick={()=>escolherClienteRapido(c)}><span>{nomeCliente(c)}<small>{identificacaoCliente(c)} • {String(c.telefone||c.celular||"")}</small></span><strong>{String(c.codigo||"")}</strong></button>)}{!carregandoClientes&&!clientes.length&&!erroCliente&&<p>Nenhum cliente encontrado.</p>}</>}</div>
-      <footer className="ev-rapida-rodape"><strong>{abaBuscaRapida==="produtos"?"Produtos":"Clientes"} cadastrados: {abaBuscaRapida==="produtos"?produtos.length:clientes.length}</strong><div className="ev-rapida-acoes"><button type="button" className="ev-rapida-cadastrar" onClick={()=>setCadastroRapido(abaBuscaRapida==="produtos"?"produto":"cliente")}>＋ Cadastrar {abaBuscaRapida==="produtos"?"produto":"cliente"} (F5)</button><button type="button" disabled={abaBuscaRapida==="produtos"?!produtosRapidos[indiceRapido]:!clientesRapidos[indiceRapido]} onClick={editarCadastroRapido}>✎ Editar (F4)</button><button type="button" onClick={fecharBuscaRapida}>Fechar (Esc)</button></div></footer>
+      <footer className="ev-rapida-rodape"><strong>{abaBuscaRapida==="produtos"?"Produtos":"Clientes"} encontrados: {abaBuscaRapida==="produtos"?produtosRapidos.length:clientes.length}</strong><div className="ev-rapida-acoes"><button type="button" className="ev-rapida-cadastrar" onClick={()=>setCadastroRapido(abaBuscaRapida==="produtos"?"produto":"cliente")}>＋ Cadastrar {abaBuscaRapida==="produtos"?"produto":"cliente"} (F5)</button><button type="button" disabled={abaBuscaRapida==="produtos"?!produtosRapidos[indiceRapido]:!clientesRapidos[indiceRapido]} onClick={editarCadastroRapido}>✎ Editar (F4)</button><button type="button" onClick={fecharBuscaRapida}>Fechar (Esc)</button></div></footer>
     </section></div>}
     {cadastroRapido==="produto"&&<ProdutoCadastroRapido produtoId={editarRapidoId} empresaId={empresaId} onClose={()=>setCadastroRapido(null)} onSaved={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}}/>}
     {cadastroRapido==="cliente"&&<ClientesModal empresaId={empresaId} iniciarNovo={!editarRapidoId} editarId={editarRapidoId} onClose={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}} onSaved={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}}/>}

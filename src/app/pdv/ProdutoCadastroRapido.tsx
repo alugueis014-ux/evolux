@@ -28,6 +28,7 @@ export default function ProdutoCadastroRapido({empresaId,onClose,onSaved,produto
  },[produtoId,empresaId]);
  useEffect(()=>{
   const tecla=(e:KeyboardEvent)=>{
+   if(e.key==="Enter" && e.target instanceof HTMLElement && e.target.closest(".ev-pdv-cadastro")){e.preventDefault();e.stopImmediatePropagation();if(e.target instanceof HTMLInputElement && e.target.name==="codigo_barras")document.querySelector<HTMLInputElement>('#ev-pdv-produto-form input[name="descricao"]')?.focus();return;}
    if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();if(!salvando)onClose();}
    if(e.key==="F12"){e.preventDefault();e.stopImmediatePropagation();document.getElementById("ev-pdv-produto-form")?.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));}
   };
@@ -50,9 +51,9 @@ export default function ProdutoCadastroRapido({empresaId,onClose,onSaved,produto
  return <div className="ev-pdv-cadastro-overlay"><section className="ev-pdv-cadastro" role="dialog" aria-modal="true" aria-label={produtoId?"Editar produto":"Cadastrar produto"}>
  <header><div><h2>{produtoId?"Editar Produto":"Novo Produto"}</h2><p>{produtoId?"Altere os dados comerciais. O estoque e o custo histórico são preservados.":"Cadastro rápido durante a venda · Código interno gerado automaticamente"}</p></div><button type="button" onClick={onClose} disabled={salvando} aria-label="Fechar">×</button></header>
  {carregandoEdicao&&<p role="status" className="erro">Carregando dados do produto...</p>}
- <form id="ev-pdv-produto-form" onSubmit={salvar}><div className="ev-pdv-cadastro-grid">
- <label className="wide">Descrição do produto *<input autoFocus required maxLength={200} value={form.descricao} onChange={e=>setForm(f=>({...f,descricao:e.target.value}))}/></label>
- <label>Código de barras (EAN/GTIN)<input maxLength={40} value={form.codigo_barras} onChange={e=>setForm(f=>({...f,codigo_barras:e.target.value}))}/></label>
+ <form id="ev-pdv-produto-form" onKeyDownCapture={e => { if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); if (e.target instanceof HTMLInputElement && e.target.name === "codigo_barras") e.currentTarget.querySelector<HTMLInputElement>('input[name="descricao"]')?.focus(); }} onSubmit={salvar}><div className="ev-pdv-cadastro-grid">
+ <label className="wide">Descrição do produto *<input autoFocus required maxLength={200} name="descricao" value={form.descricao} onChange={e=>setForm(f=>({...f,descricao:e.target.value}))}/></label>
+ <label>Código de barras (EAN/GTIN)<input maxLength={40} name="codigo_barras" value={form.codigo_barras} onChange={e=>setForm(f=>({...f,codigo_barras:e.target.value}))}/></label>
  <label>Unidade<select value={form.unidade} onChange={e=>setForm(f=>({...f,unidade:e.target.value}))}>{["UN","CX","KG","G","LT","ML","PCT","PAR","M","M2"].map(u=><option key={u}>{u}</option>)}</select></label>
  <label>Preço de custo (R$) — referência inicial<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required disabled={Boolean(produtoId)} value={form.preco_custo} onChange={e=>setForm(f=>({...f,preco_custo:e.target.value}))}/></label>
  <label>Preço de venda (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={form.preco_venda} onChange={e=>setForm(f=>({...f,preco_venda:e.target.value}))}/></label>

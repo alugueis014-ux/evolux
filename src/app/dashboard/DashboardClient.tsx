@@ -1,11 +1,11 @@
 "use client";
+import {pesquisarProdutos} from "@/lib/produtos-client";
 
 // Esta rota depende da sessão individual validada no navegador.
 // Desativa somente a validação experimental de navegação instantânea.
 
 import {totalLivroCaixa} from "@/lib/total-livro-caixa";
 import {fetchGuia,limparSessaoGuia} from "@/lib/sessao-guia-client";
-import {useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
 import dynamic from "next/dynamic";
 import NumericInput from "../NumericInput";
 
@@ -82,18 +82,18 @@ type SolicitacaoRemota = {id:string;operador_id:string;operacao:string;referenci
 function PushDispositivo(){
  const [msg,setMsg]=useState('Ative neste dispositivo para receber avisos com o aplicativo fechado.');
  const [busy,setBusy]=useState(false);
- async function testar(){setBusy(true);try{const token=(await supabase?.auth.getSession())?.data.session?.access_token;if(!token)throw Error('SessÃ£o expirada');const r=await fetchGuia('/api/push',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({acao:'teste'})});const data=await r.json();if(!r.ok)throw Error(data.error);setMsg('Teste enviado ao serviÃ§o Push. Confira o alerta do aparelho.');}catch(e){setMsg(e instanceof Error?e.message:'Falha no teste');}finally{setBusy(false);}}
+ async function testar(){setBusy(true);try{const token=(await supabase?.auth.getSession())?.data.session?.access_token;if(!token)throw Error('Sessão expirada');const r=await fetchGuia('/api/push',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({acao:'teste'})});const data=await r.json();if(!r.ok)throw Error(data.error);setMsg('Teste enviado ao serviço Push. Confira o alerta do aparelho.');}catch(e){setMsg(e instanceof Error?e.message:'Falha no teste');}finally{setBusy(false);}}
  async function alterar(ativar:boolean){setBusy(true);try{
-  const token=(await supabase?.auth.getSession())?.data.session?.access_token;if(!token)throw Error('SessÃ£o expirada');
+  const token=(await supabase?.auth.getSession())?.data.session?.access_token;if(!token)throw Error('Sessão expirada');
   async function api(body:object){const r=await fetchGuia('/api/push',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
-  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))throw Error('Instale o aplicativo em um navegador compatÃ­vel.');
-  if(ativar&&await Notification.requestPermission()!=='granted')throw Error('PermissÃ£o nÃ£o concedida');
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))throw Error('Instale o aplicativo em um navegador compatível.');
+  if(ativar&&await Notification.requestPermission()!=='granted')throw Error('Permissão não concedida');
   const reg=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
   let sub=await reg.pushManager.getSubscription();
-  if(ativar){const {chave}=await api({acao:'chave'});if(!chave)throw Error('Web Push ainda nÃ£o configurado no servidor');const bytes=Uint8Array.from(atob(chave.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(chave.length/4)*4,'=')),c=>c.charCodeAt(0));sub??=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});await api({acao:'ativar',inscricao:sub.toJSON()});setMsg('NotificaÃ§Ãµes ativadas neste dispositivo.');}
-  else{await api({acao:'desativar'});await sub?.unsubscribe();setMsg('NotificaÃ§Ãµes desativadas.');}
- }catch(e){setMsg(e instanceof Error?e.message:'Falha ao configurar notificaÃ§Ãµes');}finally{setBusy(false);}}
- return <div style={{padding:12,borderBottom:'1px solid #e2e8f0'}}><strong>NotificaÃ§Ãµes no celular</strong><p style={{fontSize:13}}>{msg}</p><div style={{display:'flex',gap:8}}>{[true,false].map(v=><button key={String(v)} disabled={busy} onClick={()=>void alterar(v)} style={{background:v?'#0866D9':'#10264C',color:'white',border:0,borderRadius:8,padding:'10px 16px',cursor:busy?'not-allowed':'pointer'}}>{v?'Ativar':'Desativar'}</button>)}<button disabled={busy} onClick={()=>void testar()} style={{background:'#10264C',color:'white',border:0,borderRadius:8,padding:'10px 16px',cursor:busy?'not-allowed':'pointer'}}>Enviar teste</button></div></div>;
+  if(ativar){const {chave}=await api({acao:'chave'});if(!chave)throw Error('Web Push ainda não configurado no servidor');const bytes=Uint8Array.from(atob(chave.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(chave.length/4)*4,'=')),c=>c.charCodeAt(0));sub??=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});await api({acao:'ativar',inscricao:sub.toJSON()});setMsg('Notificações ativadas neste dispositivo.');}
+  else{await api({acao:'desativar'});await sub?.unsubscribe();setMsg('Notificações desativadas.');}
+ }catch(e){setMsg(e instanceof Error?e.message:'Falha ao configurar notificações');}finally{setBusy(false);}}
+ return <div style={{padding:12,borderBottom:'1px solid #e2e8f0'}}><strong>Notificações no celular</strong><p style={{fontSize:13}}>{msg}</p><div style={{display:'flex',gap:8}}>{[true,false].map(v=><button key={String(v)} disabled={busy} onClick={()=>void alterar(v)} style={{background:v?'#0866D9':'#10264C',color:'white',border:0,borderRadius:8,padding:'10px 16px',cursor:busy?'not-allowed':'pointer'}}>{v?'Ativar':'Desativar'}</button>)}<button disabled={busy} onClick={()=>void testar()} style={{background:'#10264C',color:'white',border:0,borderRadius:8,padding:'10px 16px',cursor:busy?'not-allowed':'pointer'}}>Enviar teste</button></div></div>;
 }
 function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque}:{alertas:number|null;onBoletos:()=>void;baixo:number|null;validade:number|null;onEstoque:(m:string)=>void}){
  const [lista,setLista]=useState<SolicitacaoRemota[]>([]);
@@ -368,7 +368,7 @@ export default function Dashboard() {
       const {data:{session}}=await supabase.auth.getSession();
       if(!session){window.location.replace('/');return;}
       const individual=await fetchGuia('/api/funcionarios/validar',{headers:{Authorization:`Bearer ${session.access_token}`}});
-      if(!individual.ok){window.location.replace('/selecionar-usuario');return;}
+      if(!individual.ok){window.location.replace(window.matchMedia('(display-mode: standalone)').matches||(navigator as Navigator & {standalone?:boolean}).standalone?'/':'/selecionar-usuario');return;}
       const identidade=await individual.json();if(identidade.funcionarioId!==sessionStorage.getItem('evolux_funcionario_validado')||identidade.empresaId!==sessionStorage.getItem('evolux_empresa_selecionada')){window.location.replace('/selecionar-usuario');return;}if(identidade.papel!=='administrador'){window.location.replace('/pdv');return;}
       const { data: { user }, error } = await supabase.auth.getUser();
       if (!ativo) return;
@@ -477,31 +477,10 @@ export default function Dashboard() {
     const seq=++consultaProdutosSeq.current;
     setCarregandoProdutos(true);
     setErroProdutos("");
-    setTotalProdutos(null);
-    // Paginação: não limitar a contagem nem a pesquisa aos primeiros 500 produtos.
-    const todos: Produto[] = [];
-    const tamanhoPagina = 1000;
     try {
-      const { count, error: erroContagem } = await supabase.from("produtos")
-        .select("id", { count: "exact", head: true })
-        .eq("empresa_id", empresaId).abortSignal(AbortSignal.timeout(15000));
-      if (erroContagem) throw erroContagem;
-      if (count === null) throw new Error("O banco não retornou a contagem dos produtos.");
-      for (let inicio = 0; inicio < count; inicio += tamanhoPagina) {
-        const { data, error } = await supabase.from("produtos")
-          .select("id,codigo,codigo_barras,descricao,preco_custo,preco_venda,estoque_atual,ativo")
-          .eq("empresa_id", empresaId)
-          .order("codigo", { ascending: false })
-          .range(inicio, inicio + tamanhoPagina - 1).abortSignal(AbortSignal.timeout(15000));
-        if (error) throw error;
-        const pagina = (data ?? []) as Produto[];
-        todos.push(...pagina);
-        if (!pagina.length) break;
-      }
-      if (todos.length !== count) throw new Error(`A consulta retornou ${todos.length} de ${count} produtos. Reabra o cadastro para tentar novamente.`);
+      const todos = await pesquisarProdutos(supabase,empresaId,pesquisaProduto,false,50);
       if(seq!==consultaProdutosSeq.current)return;
-      setProdutos(todos);
-      setTotalProdutos(count);
+      setProdutos(todos as Produto[]);
     } catch (error) {
       if(seq!==consultaProdutosSeq.current)return;
       setErroProdutos(`Não foi possível carregar os produtos: ${error instanceof Error ? error.message : "Erro na consulta"}`);
@@ -510,13 +489,19 @@ export default function Dashboard() {
     }
   }
 
-  useEffect(() => {
-    if (produtosAberto && empresaId) void carregarProdutos();
-  // Atualiza ao abrir a janela ou ao identificar a empresa.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [produtosAberto, empresaId]);
-
-  useAtualizacaoCadastros(supabase,empresaId,["produtos"],produtosAberto&&!cadastroAberto&&!historicoAberto&&!salvandoProduto&&!apagando,async()=>{if(!carregandoProdutos)await carregarProdutos();});
+  useEffect(()=>{
+    if(!produtosAberto||!empresaId||!supabase)return;
+    let ativo=true; const db=supabase;
+    void (async()=>{const r=await db.from("produtos").select("id",{count:"exact",head:true}).eq("empresa_id",empresaId);if(ativo)setTotalProdutos(r.error?null:r.count);})();
+    return()=>{ativo=false;};
+  },[produtosAberto,empresaId]);
+  useEffect(()=>{
+    ++consultaProdutosSeq.current;setProdutos([]);setSelecionado(null);setErroProdutos("");setCarregandoProdutos(false);
+    if(!produtosAberto||!empresaId||!pesquisaProduto.trim())return;
+    setCarregandoProdutos(true);
+    const timer=setTimeout(()=>void carregarProdutos(),300);
+    return()=>{clearTimeout(timer);++consultaProdutosSeq.current;};
+  },[produtosAberto,empresaId,pesquisaProduto]);
   async function salvarProduto(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase || !empresaId || salvandoProduto) return;
@@ -713,14 +698,14 @@ export default function Dashboard() {
     {produtosAberto && <div className="ev-product-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !cadastroAberto && !historicoAberto) setProdutosAberto(false); }}>
       <section className="ev-product-modal" role="dialog" aria-modal="true" aria-labelledby="ev-product-title">
         <div className="ev-product-heading"><div><h2 id="ev-product-title"><Icon name="box" size={24}/> Cadastro de Produtos</h2><p>Consulte e gerencie os produtos da sua empresa.</p></div><button type="button" className="ev-product-close" onClick={() => {if (!cadastroAberto && !historicoAberto) setProdutosAberto(false);}} aria-label="Fechar janela de produtos">×</button></div>
-        <div className="ev-product-search"><label htmlFor="ev-product-search-input">Pesquisar produtos</label><input id="ev-product-search-input" autoFocus value={pesquisaProduto} onChange={e => setPesquisaProduto(e.target.value)} placeholder="Descrição, código ou código de barras" /></div>
+        <div className="ev-product-search"><label htmlFor="ev-product-search-input">Pesquisar produtos</label><input id="ev-product-search-input" autoFocus value={pesquisaProduto} onChange={e => (consultaProdutosSeq.current++,setProdutos([]),setSelecionado(null),setPesquisaProduto(e.target.value))} placeholder="Descrição, código ou código de barras" /></div>
         <div className="ev-product-count" role="status" aria-live="polite">
           <span>Total de produtos cadastrados: <strong>{carregandoProdutos ? "Carregando..." : erroProdutos ? "—" : (totalProdutos ?? produtos.length).toLocaleString("pt-BR")}</strong></span>
-          <span>Produtos encontrados: <strong>{carregandoProdutos || erroProdutos ? "—" : produtosEncontrados.toLocaleString("pt-BR")}</strong></span>
+          <span>Resultados (até 50): <strong>{carregandoProdutos || erroProdutos ? "—" : produtosEncontrados.toLocaleString("pt-BR")}</strong></span>
         </div>
         <div className="ev-product-table-wrap"><table className="ev-product-table"><thead><tr><th>{tituloOrdenavel("codigo", "Código")}</th><th>{tituloOrdenavel("codigo_barras", "EAN / Cód. Barras")}</th><th>{tituloOrdenavel("descricao", "Descrição do item")}</th><th>{tituloOrdenavel("preco_custo", "Custo")}</th><th>{tituloOrdenavel("preco_venda", "Venda")}</th><th>{tituloOrdenavel("estoque_atual", "Estoque")}</th><th>Ações</th></tr></thead><tbody>
           {carregandoProdutos ? <tr><td colSpan={7} className="ev-product-empty">Carregando produtos...</td></tr> : erroProdutos ? <tr><td colSpan={7} className="ev-product-empty" role="alert">{erroProdutos}</td></tr> : produtosOrdenados.map(p => <tr key={p.id} className={`ev-product-row ${selecionado?.id === p.id ? "ev-product-selected" : ""}`} onClick={() => setSelecionado(p)} onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; abrirEdicao(p); }} title="Clique para selecionar; dois cliques para editar o produto"><td>{p.codigo}</td><td className="ev-ean-cell">{p.codigo_barras ? <span className="ev-ean-actions"><button type="button" className="ev-ean-link" title="Abrir cadastro do produto" onClick={e=>{e.stopPropagation();abrirEdicao(p)}}>{p.codigo_barras}</button><button type="button" className="ev-ean-copy" title="Copiar código de barras" aria-label={`Copiar EAN ${p.codigo_barras}`} onClick={async e=>{e.stopPropagation();try{await navigator.clipboard.writeText(p.codigo_barras||"");setAviso("Código de barras copiado.")}catch{setAviso("Não foi possível copiar o código de barras.")}}}>Copiar</button></span> : <span className="ev-ean-empty">—</span>}</td><td>{p.descricao}{!p.ativo ? " (Inativo)" : ""}</td><td>{moeda(p.preco_custo)}</td><td>{moeda(p.preco_venda)}</td><td className="ev-stock-cell">{p.estoque_atual}</td><td className="ev-actions-cell"><button type="button" className="ev-history-link" onClick={() => void abrirHistorico(p)}>Histórico</button></td></tr>)}
-          {!carregandoProdutos && !erroProdutos && !produtos.some(p => [p.descricao, String(p.codigo), p.codigo_barras ?? ""].some(v => v.toLowerCase().includes(pesquisaProduto.toLowerCase()))) && <tr><td colSpan={7} className="ev-product-empty"><Icon name="box" size={32}/><strong>Nenhum produto encontrado</strong><span>Clique em Novo para cadastrar um produto.</span></td></tr>}
+          {!carregandoProdutos && !erroProdutos && !produtos.some(p => [p.descricao, String(p.codigo), p.codigo_barras ?? ""].some(v => v.toLowerCase().includes(pesquisaProduto.toLowerCase()))) && <tr><td colSpan={7} className="ev-product-empty"><Icon name="box" size={32}/><strong>{pesquisaProduto.trim()?"Nenhum produto encontrado":"Informe um produto para pesquisar"}</strong><span>Clique em Novo para cadastrar um produto.</span></td></tr>}
         </tbody></table></div>
         <div className="ev-product-actions"><div className="ev-product-actions-left"><button type="button" onClick={abrirNovo} disabled={!empresaId}>+ Novo (F2)</button><button type="button" onClick={() => abrirEdicao()} disabled={!selecionado || apagando}>Editar (F4)</button><button type="button" onClick={() => void apagarProduto()} disabled={!selecionado || apagando}>{apagando ? "Aguarde..." : "Apagar (Del)"}</button><button type="button" disabled title="Disponível após implementar relatórios">Relatório</button></div><button type="button" className="ev-product-dismiss" onClick={() => setProdutosAberto(false)}>Fechar</button></div>
       </section>
@@ -729,10 +714,10 @@ export default function Dashboard() {
       <section className="ev-form-modal" role="dialog" aria-modal="true" aria-labelledby="ev-form-title">
         <div className="ev-product-heading"><div><h2 id="ev-form-title"><Icon name="box" size={23}/> {editandoId ? "Editar Produto" : "Novo Produto"}</h2><p>{editandoId ? "Altere os dados comerciais do produto." : "Preencha os dados do produto para cadastrar na empresa."}</p></div><button type="button" className="ev-product-close" onClick={() => setCadastroAberto(false)} aria-label="Cancelar cadastro">×</button></div>
         <div className="ev-product-form-tabs"><button type="button" className={abaProduto === "dados" ? "active" : ""} onClick={() => setAbaProduto("dados")}>Dados básicos</button><button type="button" className={abaProduto === "grade" ? "active" : ""} onClick={() => setAbaProduto("grade")}>Grade flexível</button><button type="button" className={abaProduto === "fornecedores" ? "active" : ""} onClick={() => setAbaProduto("fornecedores")}>Fornecedores</button></div>
-        {abaProduto === "fornecedores" ? <div className="ev-form-content">{editandoId ? <ProdutoFornecedores empresaId={empresaId} produtoId={editandoId} /> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois abra a edição para vincular os fornecedores.</div>}</div> : abaProduto === "grade" ? <div className="ev-form-content">{editandoId ? <GradeProduto empresaId={empresaId} produtoId={editandoId} precoPadrao={Number(formProduto.preco_venda) || 0}/> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois selecione-o, pressione F4 e abra a aba Grade flexível para adicionar as variações.</div>}</div> : <form onSubmit={salvarProduto} className="ev-form-content" id="ev-new-product-form">
+        {abaProduto === "fornecedores" ? <div className="ev-form-content">{editandoId ? <ProdutoFornecedores empresaId={empresaId} produtoId={editandoId} /> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois abra a edição para vincular os fornecedores.</div>}</div> : abaProduto === "grade" ? <div className="ev-form-content">{editandoId ? <GradeProduto empresaId={empresaId} produtoId={editandoId} precoPadrao={Number(formProduto.preco_venda) || 0}/> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois selecione-o, pressione F4 e abra a aba Grade flexível para adicionar as variações.</div>}</div> : <form onSubmit={salvarProduto} className="ev-form-content" id="ev-new-product-form" onKeyDownCapture={e => { if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); if (e.target instanceof HTMLInputElement && e.target.name === "codigo_barras") e.currentTarget.querySelector<HTMLInputElement>('input[name="descricao"]')?.focus(); }}>
           <div className="ev-form-grid">
-            <label className="ev-wide">Descrição do produto *<input required maxLength={200} value={formProduto.descricao} onChange={e => setFormProduto(f => ({...f, descricao:e.target.value}))} autoFocus /></label>
-            <label>Código de barras (EAN/GTIN)<input maxLength={40} value={formProduto.codigo_barras} onChange={e => setFormProduto(f => ({...f, codigo_barras:e.target.value}))} /></label>
+            <label className="ev-wide">Descrição do produto *<input required maxLength={200} name="descricao" value={formProduto.descricao} onChange={e => setFormProduto(f => ({...f, descricao:e.target.value}))} autoFocus /></label>
+            <label>Código de barras (EAN/GTIN)<input maxLength={40} name="codigo_barras" value={formProduto.codigo_barras} onChange={e => setFormProduto(f => ({...f, codigo_barras:e.target.value}))} /></label>
             <label>Unidade<select value={formProduto.unidade} onChange={e => setFormProduto(f => ({...f, unidade:e.target.value}))}>{["UN","CX","KG","G","LT","ML","PCT","PAR","M","M2"].map(u => <option key={u}>{u}</option>)}</select></label>
             <label>Preço de custo (R$) — {editandoId ? "última compra" : "referência inicial"}<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_custo} disabled={Boolean(editandoId)} onChange={e => setFormProduto(f => ({...f, preco_custo:e.target.value}))} /></label>
             <label>Preço de venda (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_venda} onChange={e => setFormProduto(f => ({...f, preco_venda:e.target.value}))} /></label>

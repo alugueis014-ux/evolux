@@ -4,6 +4,8 @@ import {NextRequest,NextResponse} from 'next/server';
 
 export const COOKIE_FUNCIONARIO='evolux_funcionario_sessao_v3';
 const DURACAO_SEGUNDOS=24*60*60;
+export const DURACAO_DISPOSITIVO=400*86400;
+export const validadeDispositivo=()=>new Date(Date.now()+DURACAO_DISPOSITIVO*1000).toISOString();
 type Identidade={empresaId:string;funcionarioId:string;usuarioAuthId:string;exp:number;authSessionId:string;guia:string;dispositivo?:string};
 
 function segredo(){
@@ -48,7 +50,7 @@ export function definirCookieFuncionario(req:NextRequest,res:NextResponse,token:
 export const COOKIE_DISPOSITIVO='evolux_admin_dispositivo_v3';
 export function tokenDispositivo(req:NextRequest,id:string){
  const sid=idSessaoAuth(req);if(!sid)throw Error('Sessão empresarial inválida');
- const payload=Buffer.from(JSON.stringify({id,sid,exp:Date.now()+30*86400000})).toString('base64url');
+ const payload=Buffer.from(JSON.stringify({id,sid,exp:Date.now()+DURACAO_DISPOSITIVO*1000})).toString('base64url');
  return `${payload}.${assinatura('dispositivo:'+payload)}`;
 }
 export function lerDispositivo(req:NextRequest):string|null{
