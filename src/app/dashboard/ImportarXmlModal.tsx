@@ -12,10 +12,19 @@ const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabase
 type FornecedorDados = { razao_social:string; nome_fantasia:string; cnpj:string; inscricao_estadual:string; telefone:string; email:string; cep:string; logradouro:string; numero:string; complemento:string; bairro:string; cidade:string; uf:string };
 type FornecedorStatus = "consultando" | "existente" | "nao_cadastrado" | "salvando" | "indisponivel";
 const vazio: FornecedorDados = {razao_social:"",nome_fantasia:"",cnpj:"",inscricao_estadual:"",telefone:"",email:"",cep:"",logradouro:"",numero:"",complemento:"",bairro:"",cidade:"",uf:""};
-type ItemNfe = { numero: string; codigo: string; descricao: string; ean: string; unidade: string; quantidade: string; valorUnitario: string; total: string; ncm: string };
+type ItemNfe = { numero: string; codigo: string; descricao: string; ean: string; unidade: string; quantidade: string; valorUnitario: string; total: string; ncm: string; pmc?: string };
 type NotaNfe = { chave: string; numero: string; serie: string; emissao: string; cnpj: string; fornecedor: string; valorTotal: string; itens: ItemNfe[]; modelo: string; tipo: string; fornecedorDados: FornecedorDados };
 const texto = (no: Element | null, nome: string) => Array.from(no?.children ?? []).find(el => el.localName === nome)?.textContent?.trim() ?? "";
 const filho = (no: Element | null, nome: string) => Array.from(no?.children ?? []).find(el => el.localName === nome) ?? null;
+// PMC do XML é por apresentação comercial, nunca pelo total da linha.
+const pmcUnitario = (item: ItemNfe, fator: number): number | null => {
+  const raw = item.pmc?.trim() ?? "";
+  if (!/^\d+(?:\.\d{1,2})?$/.test(raw) || !Number.isSafeInteger(fator) || fator < 1) return null;
+  const centavos = Math.round(Number(raw) * 100);
+  if (!Number.isSafeInteger(centavos) || centavos <= 0) return null;
+  const unitario = Math.floor(centavos / fator) / 100;
+  return unitario > 0 ? unitario : null;
+};
 const formatarDocumento = (valor: string) => {
   const n = valor.replace(/\D/g, "").slice(0,14);
   return n.length === 14 ? n.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") : n;
@@ -48,6 +57,9 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
   const [finalizado,setFinalizado]=useState(false);
   const [resultado,setResultado]=useState("");
   const [etapa,setEtapa]=useState<1|2>(1);
+
+  const [filtroPmc,setFiltroPmc]=useState("todos");
+  const [fracionamentoConfirmado,setFracionamentoConfirmado]=useState(false);
   const [precos,setPrecos]=useState<Record<string,{produto_id:string;variacao_id:string|null;descricao:string;anterior:number;novo:string}>>({});
   const [carregandoPrecos,setCarregandoPrecos]=useState(false);
   const [erroPrecos,setErroPrecos]=useState("");
@@ -57,6 +69,27 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
   const [erroConsultaNota,setErroConsultaNota]=useState("");
   const [fatores,setFatores]=useState<Record<string,string>>({});
   
+
+  // Bloqueia a rolagem da página enquanto a entrada estiver montada.
+  useEffect(() => {
+    const elements = [document.documentElement, document.body];
+    const previous = elements.map(el => ({ value: el.style.getPropertyValue("overflow"), priority: el.style.getPropertyPriority("overflow") }));
+    elements.forEach(el => el.style.setProperty("overflow", "hidden", "important"));
+    return () => elements.forEach((el, i) => {
+      if (previous[i].value) el.style.setProperty("overflow", previous[i].value, previous[i].priority);
+      else el.style.removeProperty("overflow");
+    });
+  }, []);
+
+  const [rascunhoKey,setRascunhoKey]=useState("");
+  const [rascunhos,setRascunhos]=useState<Array<{nota:NotaNfe;nomeArquivo:string;fatores:Record<string,string>;precos:typeof precos;xml:string}>>([]);
+  const [xmlOriginal,setXmlOriginal]=useState("");
+  const [sair,setSair]=useState(false);
+  useEffect(()=>{let ativo=true;void (async()=>{try{if(!supabase)return;const {data:{user}}=await supabase.auth.getUser();if(!user)return;const {data}=await supabase.from("empresa_usuarios").select("empresa_id").eq("usuario_id",user.id).limit(1);if(!ativo||!data?.length)return;const k=`evolux:nfe:rascunhos:${user.id}:${data[0].empresa_id}`;setRascunhoKey(k);setRascunhos(JSON.parse(localStorage.getItem(k)||"[]"));}catch{if(ativo)setErro("Não foi possível consultar os rascunhos locais.");}})();return()=>{ativo=false;};},[]);
+  function salvarRascunho(){if(!nota||!rascunhoKey)return false;try{const atuais=JSON.parse(localStorage.getItem(rascunhoKey)||"[]") as typeof rascunhos;const lista=[...atuais.filter(r=>r.nota.chave!==nota.chave),{nota,nomeArquivo,fatores,precos,xml:xmlOriginal}];localStorage.setItem(rascunhoKey,JSON.stringify(lista));setRascunhos(lista);return true;}catch{setErro("Não foi possível salvar o rascunho neste navegador.");return false;}}
+  function removerRascunho(){if(!nota||!rascunhoKey)return;try{const atuais=JSON.parse(localStorage.getItem(rascunhoKey)||"[]") as typeof rascunhos;localStorage.setItem(rascunhoKey,JSON.stringify(atuais.filter(r=>r.nota.chave!==nota.chave)));}catch{}}
+  function retomar(r:typeof rascunhos[number]){setNota(r.nota);setNomeArquivo(r.nomeArquivo);setFornecedorDados(r.nota.fornecedorDados);setFatores(r.fatores);setPrecos(r.precos);setXmlOriginal(r.xml);setEtapa(1);setItensProntos(false);setDuplicidadeVerificada(false);setErro("");}
+  function pedirSaida(){if(lendo||finalizando||carregandoPrecos||statusFornecedor==="salvando")return;if(!nota||finalizado){onClose();return;}setSair(true);}
 
   async function continuarPrecos(){
     if(!supabase||!nota||!empresaId||!fornecedorId||!itensProntos||finalizado||checandoDuplicidade||!duplicidadeVerificada||notaDuplicada||erroConsultaNota||!conversoesValidas)return;
@@ -82,9 +115,9 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
       if(!link||!prod){setErroPrecos(`Vínculo do item ${item.numero} não encontrado. Volte à etapa anterior.`);return;}
       const especifico=link.variacao_id?vm.get(link.variacao_id)?.preco_venda:null;
       const anterior=Number(especifico??prod.preco_venda??0);
-      registros[item.numero]={produto_id:link.produto_id,variacao_id:link.variacao_id,descricao:item.descricao,anterior,novo:anterior>0?String(anterior):""};
+      registros[item.numero]={produto_id:link.produto_id,variacao_id:link.variacao_id,descricao:item.descricao,anterior,novo:precos[item.numero]?.produto_id===link.produto_id&&precos[item.numero]?.variacao_id===link.variacao_id?precos[item.numero].novo:anterior>0?String(anterior):""};
     }
-    setPrecos(registros);setEtapa(2);
+    setPrecos(registros);setFracionamentoConfirmado(false);setEtapa(2);
   }
   const conversoesValidas=nota?.itens.every(i=>{
     const n=Number(fatores[i.numero]??"1");
@@ -93,27 +126,30 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
 
   const valoresValidos=nota?.itens.every(i=>{
     const valor=Number(precos[i.numero]?.novo?.replace(",","."));
-    return precos[i.numero]?.novo?.trim()!=="" && Number.isFinite(valor) && valor>0;
+    const limite=pmcUnitario(i,Number(fatores[i.numero]??"1"));
+    return precos[i.numero]?.novo?.trim()!=="" && Number.isFinite(valor) && valor>0 && (limite===null||valor<=limite);
   })??false;
 
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
+      if(document.querySelector("[data-xml-link-dialog]"))return;
+      if(sair){if(e.key==="F12"||e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();}return;}
       if(e.key==="F12" && nota && itensProntos && statusFornecedor === "existente" && !finalizado && !finalizando && !checandoDuplicidade && duplicidadeVerificada && !notaDuplicada && !erroConsultaNota){e.preventDefault();document.getElementById("ev-xml-finalizar")?.click();}
-      if(e.key==="Escape" && !lendo && !finalizando){e.preventDefault();onClose();}
+      if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();}
     };
-    window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);
-  },[onClose,lendo,nota,itensProntos,statusFornecedor,finalizado,finalizando,checandoDuplicidade,duplicidadeVerificada,notaDuplicada,erroConsultaNota]);
+    window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);
+  },[sair,onClose,lendo,nota,itensProntos,statusFornecedor,finalizado,finalizando,checandoDuplicidade,duplicidadeVerificada,notaDuplicada,erroConsultaNota]);
 
   async function abrirArquivo(file:File|undefined) {
     setNota(null);setErro("");setNomeArquivo(file?.name??"");
     setFornecedorErro("");setFornecedorId("");setEmpresaId("");setEditandoFornecedor(false);
-    setEtapa(1);setPrecos({});setFatores({});setErroPrecos("");setNotaDuplicada(null);setErroConsultaNota("");setChecandoDuplicidade(false);setDuplicidadeVerificada(false);setStatusFornecedor("indisponivel");setItensProntos(false);setFinalizando(false);setFinalizado(false);setResultado("");
+    setEtapa(1);setFiltroPmc("todos");setFracionamentoConfirmado(false);setPrecos({});setFatores({});setErroPrecos("");setNotaDuplicada(null);setErroConsultaNota("");setChecandoDuplicidade(false);setDuplicidadeVerificada(false);setStatusFornecedor("indisponivel");setItensProntos(false);setFinalizando(false);setFinalizado(false);setResultado("");
     if(!file)return;
     if(!file.name.toLowerCase().endsWith(".xml")){setErro("Selecione um arquivo .xml de NF-e.");return;}
     if(file.size>12*1024*1024){setErro("O arquivo excede o limite de 12 MB.");return;}
     setLendo(true);
     try {
-      const xml=new DOMParser().parseFromString(await file.text(),"application/xml");
+      const original=await file.text();setXmlOriginal(original);const xml=new DOMParser().parseFromString(original,"application/xml");
       if(xml.getElementsByTagName("parsererror").length){throw new Error("O arquivo XML não pôde ser interpretado.");}
       const nfe=Array.from(xml.getElementsByTagName("*")).find(el=>el.localName==="NFe");
       if(!nfe)throw new Error("Não foi encontrada uma NF-e no XML. Envie o XML completo da nota, não um evento ou DANFE.");
@@ -122,7 +158,7 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
       if(!inf || !ide || !emit)throw new Error("O XML não contém os dados essenciais da NF-e.");
       const itens=Array.from(inf.children).filter(el=>el.localName==="det").map((det,i)=>{
         const prod=filho(det,"prod");return {
-          numero:det.getAttribute("nItem")??String(i+1),codigo:texto(prod,"cProd"),descricao:texto(prod,"xProd"),ean:texto(prod,"cEAN"),unidade:texto(prod,"uCom"),quantidade:texto(prod,"qCom"),valorUnitario:texto(prod,"vUnCom"),total:texto(prod,"vProd"),ncm:texto(prod,"NCM")
+          numero:det.getAttribute("nItem")??String(i+1),codigo:texto(prod,"cProd"),descricao:texto(prod,"xProd"),ean:texto(prod,"cEAN"),unidade:texto(prod,"uCom"),quantidade:texto(prod,"qCom"),valorUnitario:texto(prod,"vUnCom"),total:texto(prod,"vProd"),ncm:texto(prod,"NCM"),pmc:texto(filho(prod,"med"),"vPMC")
         };
       });
       if(!itens.length)throw new Error("A NF-e não possui itens de produto.");
@@ -235,13 +271,16 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
     setFinalizando(false);
     if(error){setErro("A entrada não foi finalizada: "+error.message);return;}
     setFinalizado(true);setResultado(`NF-e ${nota.numero} registrada com sucesso. Entrada nº ${data}. Estoques e custos atualizados.`);
-    onClose();
+    removerRascunho();onClose();
   }
 
   return <div className="ev-xml-overlay" role="presentation">
     <section className="ev-xml-modal" role="dialog" aria-modal="true" aria-labelledby="ev-xml-title">
-      <header className="ev-xml-head"><div><h2 id="ev-xml-title">Entrada de Nota Fiscal</h2><p>Etapa {etapa} de 2 · {etapa===1?"Cadastro e vínculo dos produtos":"Conferência dos preços de venda"}</p></div><button type="button" onClick={onClose} aria-label="Fechar importação">×</button></header>
+      <header className="ev-xml-head"><div><h2 id="ev-xml-title">Entrada de Nota Fiscal</h2><p>Etapa {etapa} de 2 · {etapa===1?"Cadastro e vínculo dos produtos":"Conferência dos preços de venda"}</p></div><button type="button" onClick={pedirSaida} aria-label="Fechar importação">×</button></header>
       <div className="ev-xml-content">
+        {!nota&&rascunhos.length>0&&<section className="ev-xml-notice"><strong>Notas em andamento neste navegador</strong>{rascunhos.map(r=><div key={r.nota.chave} style={{display:"flex",justifyContent:"space-between",padding:8}}><span>NF-e {r.nota.numero} — {r.nota.fornecedor}</span><button type="button" onClick={()=>retomar(r)}>Continuar</button></div>)}</section>}
+        {sair&&<div role="presentation" className="ev-draft-overlay"><section role="dialog" aria-modal="true" aria-labelledby="ev-draft-title" className="ev-draft-dialog"><header className="ev-draft-head"><h3 id="ev-draft-title">Salvar progresso da nota fiscal</h3><button type="button" aria-label="Continuar conferência" onClick={()=>setSair(false)}>×</button></header><div className="ev-draft-body"><strong>Deseja salvar o progresso desta nota?</strong><p>Você poderá continuar neste navegador. Vínculos já confirmados permanecem cadastrados.</p><div className="ev-draft-actions"><button className="ev-draft-discard" type="button" onClick={()=>{removerRascunho();onClose();}}>Descartar rascunho</button><button className="ev-draft-save" type="button" disabled={!rascunhoKey} onClick={()=>{if(salvarRascunho())onClose();else setSair(false);}}>Salvar e sair</button></div><button className="ev-draft-continue" type="button" onClick={()=>setSair(false)}>Continuar conferência</button></div></section></div>}
+
         <label className="ev-xml-file" style={{display:etapa===2?"none":undefined}}>Selecionar ou trocar arquivo XML<input type="file" accept=".xml,text/xml,application/xml" onChange={e=>void abrirArquivo(e.target.files?.[0])}/></label>
         {nomeArquivo&&<p className="ev-xml-small">Arquivo: {nomeArquivo}</p>}
         {lendo&&<p>Lendo arquivo...</p>}
@@ -281,10 +320,17 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
            {etapa===2&&<section className="ev-price-stage">
              <h3>Conferir preços de venda</h3>
              <p>Confira a conversão das embalagens antes de finalizar. O estoque será movimentado em unidades de venda.</p>
-             <div className="ev-price-scroll"><table><thead><tr><th>Produto</th><th>Qtd. XML</th><th>Apresentação</th><th>Entrada (UN)</th><th>Custo/UN</th><th>Venda anterior</th><th>Venda/UN *</th></tr></thead><tbody>
-               {nota.itens.map(i=>{const fator=Number(fatores[i.numero]??"1");return <tr key={i.numero}><td>{i.descricao}<small style={{display:"block",color:"#64748b"}}>XML: {i.unidade||"UN"} · Custo embalagem: {reais(i.valorUnitario)}</small></td><td>{i.quantidade} {i.unidade}</td><td><strong>{fator===1?(i.unidade||"UN"):`CX${fator}`}</strong><small style={{display:"block",color:"#64748b"}}>Definida na etapa 1</small></td><td>{Number.isSafeInteger(fator)&&fator>0?(Number(i.quantidade)*fator).toLocaleString("pt-BR"):"—"}</td><td>{fator>0?reais(String(Number(i.valorUnitario)/fator)):"—"}</td><td>{reais(String(precos[i.numero]?.anterior??0))}</td><td><NumericInput decimalSeparator="." aria-label={`Preço de venda por unidade do item ${i.numero}`} type="number" min="0.01" step="0.01" value={precos[i.numero]?.novo??""} onChange={e=>setPrecos(old=>({...old,[i.numero]:{...old[i.numero],novo:e.target.value}}))}/></td></tr>})}
+             <div style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",marginBottom:10}}>
+               <label>Produtos: <select value={filtroPmc} onChange={e=>setFiltroPmc(e.target.value)}><option value="todos">Todos</option><option value="com">Com PMC</option><option value="sem">Sem PMC</option></select></label>
+               <button type="button" className="ev-xml-save" onClick={()=>{if(!nota)return;setPrecos(old=>{const next={...old};for(const i of nota.itens){const f=Number(fatores[i.numero]??"1"),p=pmcUnitario(i,f);if(p!==null&&next[i.numero]&&(f===1||fracionamentoConfirmado))next[i.numero]={...next[i.numero],novo:p.toFixed(2)};}return next;});}}>Usar PMC em todos os elegíveis</button>
+               <label><input type="checkbox" checked={fracionamentoConfirmado} onChange={e=>setFracionamentoConfirmado(e.target.checked)}/> Conferi a apresentação e a permissão de fracionamento</label>
+             </div>
+             <p>PMC informado no XML: confira a tabela CMED vigente. A conversão usa unidades por embalagem, não a quantidade total comprada.</p>
+             <div className="ev-price-scroll"><table><thead><tr><th>Produto</th><th>Qtd. XML</th><th>Apresentação</th><th>Entrada (UN)</th><th>Custo/UN</th><th>Venda anterior</th><th>PMC/UN</th><th>Usar PMC</th><th>Venda/UN *</th></tr></thead><tbody>
+               {nota.itens.filter(i=>filtroPmc==="todos"||(filtroPmc==="com") === (pmcUnitario(i,Number(fatores[i.numero]??"1"))!==null)).map(i=>{const fator=Number(fatores[i.numero]??"1");const pmc=pmcUnitario(i,fator);return <tr key={i.numero}><td>{i.descricao}<small style={{display:"block",color:"#64748b"}}>XML: {i.unidade||"UN"} · Custo embalagem: {reais(i.valorUnitario)}</small></td><td>{i.quantidade} {i.unidade}</td><td><strong>{fator===1?(i.unidade||"UN"):`CX${fator}`}</strong><small style={{display:"block",color:"#64748b"}}>Definida na etapa 1</small></td><td>{Number.isSafeInteger(fator)&&fator>0?(Number(i.quantidade)*fator).toLocaleString("pt-BR"):"—"}</td><td>{fator>0?reais(String(Number(i.valorUnitario)/fator)):"—"}</td><td>{reais(String(precos[i.numero]?.anterior??0))}</td><td>{pmc===null?"—":reais(String(pmc))}{pmc!==null&&fator>1&&<small style={{display:"block"}}>XML: {reais(i.pmc??"")}</small>}{pmc!==null&&pmc<Number(i.valorUnitario)/fator&&<small style={{display:"block",color:"#b45309"}}>Abaixo do custo XML</small>}</td><td><button type="button" className="ev-xml-close" disabled={pmc===null||(fator>1&&!fracionamentoConfirmado)} onClick={()=>{if(pmc!==null)setPrecos(old=>({...old,[i.numero]:{...old[i.numero],novo:pmc.toFixed(2)}}));}}>Usar PMC</button></td><td><NumericInput decimalSeparator="." aria-label={`Preço de venda por unidade do item ${i.numero}`} type="number" min="0.01" step="0.01" value={precos[i.numero]?.novo??""} onChange={e=>setPrecos(old=>({...old,[i.numero]:{...old[i.numero],novo:e.target.value}}))}/></td></tr>})}
              </tbody></table></div>
              <p className="ev-conversion-hint">Exemplo: selecione CX12 na coluna Un. da etapa 1 para converter cada caixa em 12 unidades. Se o XML já estiver em unidades, mantenha UN. O custo unitário é calculado automaticamente. Preço de venda nesta etapa é por unidade; preço de venda da caixa será configurado na próxima etapa.</p>
+              {!valoresValidos&&<p className="ev-xml-error">Confira todos os preços: devem ser positivos e não ultrapassar o PMC unitário informado no XML, quando disponível.</p>}
               {!conversoesValidas&&<p className="ev-xml-error">Informe um número inteiro de unidades por embalagem (mínimo 1).</p>}
               {erroPrecos&&<p className="ev-xml-error" role="alert">{erroPrecos}</p>}
            </section>}
@@ -292,13 +338,12 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
         </>}
       </div>
       <footer className="ev-xml-footer">
-        <div className="ev-xml-footer-info">
+        <div className="ev-xml-footer-info"><div style={{display:"flex",gap:14,flexWrap:"wrap",fontSize:12}}><span style={{color:"#15803d"}}>✓ EAN igual</span><span style={{color:"#b91c1c"}}>× EAN divergente</span><span style={{color:"#a16207"}}>⚠ EAN não verificável</span></div>
           <strong>{finalizado ? "Entrada finalizada" : etapa===2 ? "Etapa 2 — preços de venda" : itensProntos && statusFornecedor === "existente" ? "Todos os itens vinculados" : "Etapa 1 — vincule todos os produtos"}</strong>
           <small>{finalizado ? resultado : etapa===1?"Salve os vínculos e continue para os preços. O estoque ainda não será alterado.":"Confira os preços e finalize para atualizar o estoque."}</small>
         </div>
         <div className="ev-xml-footer-buttons">
           {etapa===2&&!finalizado&&<button type="button" className="ev-xml-close" onClick={()=>setEtapa(1)} disabled={finalizando}>Voltar</button>}
-          <button type="button" className="ev-xml-close" onClick={onClose} disabled={finalizando}>Fechar (Esc)</button>
           <button type="button" id="ev-xml-finalizar" className="ev-xml-save"
             disabled={!nota || !empresaId || statusFornecedor !== "existente" || !fornecedorId || !itensProntos || finalizando || finalizado || carregandoPrecos || (etapa===2&&(!valoresValidos||!conversoesValidas)) || nota.modelo !== "55" || !/^[0-9]{44}$/.test(nota.chave) || checandoDuplicidade || !duplicidadeVerificada || Boolean(notaDuplicada) || Boolean(erroConsultaNota)}
             onClick={() => etapa===1?void continuarPrecos():void finalizarEntrada()}>
@@ -307,14 +352,24 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
         </div>
       </footer>
     </section>
+    <style jsx global>{`
+      .ev-xml-overlay { box-sizing:border-box!important; overflow:hidden!important; padding:10px!important; }
+      .ev-xml-overlay > .ev-xml-modal { box-sizing:border-box!important; height:calc(100dvh - 20px)!important; max-height:calc(100dvh - 20px)!important; min-height:0!important; display:flex!important; flex-direction:column!important; overflow:hidden!important; margin:0!important; }
+      .ev-xml-overlay .ev-xml-head, .ev-xml-overlay .ev-xml-footer { flex:0 0 auto!important; }
+      .ev-xml-overlay .ev-xml-content { flex:1 1 0!important; min-height:0!important; max-height:none!important; overflow-y:auto!important; overflow-x:hidden!important; overscroll-behavior:contain; }
+      .ev-xml-overlay .ev-xml-content :is(.ev-link-section,.ev-link-table-wrap,.ev-price-stage,.ev-price-scroll,.ev-xml-table) { overflow:visible!important; height:auto!important; max-height:none!important; min-height:0!important; }
+      .ev-xml-overlay .ev-link-table { width:100%!important; min-width:0!important; }
+      .ev-xml-overlay :is(.ev-link-table,.ev-price-scroll table) th { position:sticky!important; top:0!important; z-index:2; }
+      .ev-xml-overlay .ev-xml-footer { background:#fff!important; }
+    `}</style>
     <style jsx>{`
              
         .ev-conversion-hint{font-size:12px;color:#50637c;background:#eef4fc;padding:11px;border-radius:8px;margin-top:12px}
         .ev-price-stage{margin:20px 0 14px;padding:18px;border:1px solid #dce5f0;border-radius:12px;background:#fff}
         .ev-price-stage h3{margin:0 0 7px;font-size:18px;font-weight:700;color:#10234b}
         .ev-price-stage>p{margin:0 0 16px;font-size:13px;color:#60728a;line-height:1.5}
-        .ev-price-scroll{max-height:390px;overflow:auto;border:1px solid #dce5f0;border-radius:9px;background:#fff}
-        .ev-price-scroll table{width:100%;min-width:1120px;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:13px;color:#10234b}
+        .ev-price-pages{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:10px}.ev-price-pages button{border:1px solid #cbd8e8;border-radius:8px;padding:8px 12px;background:#edf3fb;color:#10234b;cursor:pointer}.ev-price-pages button:disabled{opacity:.45;cursor:not-allowed}.ev-price-scroll{overflow:visible;max-height:none;border:1px solid #dce5f0;border-radius:9px;background:#fff}
+        .ev-price-scroll table{width:100%;min-width:0;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:13px;color:#10234b}
         .ev-price-scroll th{position:sticky;top:0;z-index:1;background:#edf3fb;color:#243c5c;font-size:12px;font-weight:700;text-align:left;padding:13px 12px;border-bottom:1px solid #d8e3f1;white-space:nowrap}
         .ev-price-scroll td{padding:11px 12px;border-bottom:1px solid #e6edf6;vertical-align:middle;line-height:1.4}
         .ev-price-scroll tbody tr:last-child td{border-bottom:0}
@@ -342,7 +397,8 @@ export default function ImportarXmlModal({onClose}:{onClose:()=>void}) {
        .ev-xml-confirm-supplier:disabled{opacity:.55;cursor:not-allowed}
        .ev-xml-success{background:#eaf8ef;color:#17633b!important;border-radius:8px;padding:12px}
        @media(max-width:650px){.ev-xml-supplier{padding:14px}.ev-xml-supplier-grid{grid-template-columns:1fr}}
-.ev-xml-modal{width:min(1380px,100%)!important}.ev-xml-head{padding:22px 26px!important}.ev-xml-head h2{font-weight:750!important;font-size:25px!important}.ev-xml-file input{background:#f8fbff}.ev-xml-details>div{background:#f3f7fd!important;border:1px solid #e0e9f6}.ev-xml-supplier{padding:13px 17px!important}.ev-xml-supplier h3{font-size:14px!important}.ev-xml-footer{background:#fff;box-shadow:0 -5px 18px #0b24540a}.ev-xml-footer .ev-xml-save{padding:13px 18px!important;font-size:14px}.ev-xml-overlay{position:fixed;inset:0;z-index:1200;background:#07162fa8;display:flex;align-items:center;justify-content:center;padding:18px}.ev-xml-modal{background:#fff;border-radius:15px;width:min(1080px,100%);max-height:calc(100dvh - 36px);display:flex;flex-direction:column;overflow:hidden;color:#10234b;box-shadow:0 24px 70px #06152c66}.ev-xml-head{padding:20px 23px;border-bottom:1px solid #dce5f0;display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.ev-xml-head h2{font-size:21px;margin:0}.ev-xml-head p{font-size:13px;color:#60728a;margin:7px 0 0}.ev-xml-head button{border:0;background:#edf3fa;color:#18365f;border-radius:8px;width:34px;height:34px;font-size:24px;cursor:pointer}.ev-xml-content{padding:20px 23px;overflow:auto;min-height:180px}.ev-xml-file{display:flex;flex-direction:column;gap:10px;font-size:13px;font-weight:700}.ev-xml-file input{border:1px dashed #9bb4d8;padding:17px;border-radius:9px;max-width:100%;font-weight:400}.ev-xml-small{font-size:12px;color:#64748b}.ev-xml-error{background:#fff0ee;color:#9c2f21;padding:12px;border-radius:8px}.ev-xml-notice{background:#eff5fd;padding:12px;border-radius:8px;font-size:12px;margin:18px 0}.ev-xml-details{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ev-xml-details>div{display:flex;flex-direction:column;gap:6px;padding:13px;background:#f3f6fb;border-radius:9px;min-width:0;overflow-wrap:anywhere}.ev-xml-details small,.ev-xml-details span{font-size:12px;color:#60728a}.ev-xml-details strong{font-size:14px}.ev-xml-key{font-size:12px;overflow-wrap:anywhere}.ev-xml-table{overflow:auto;border:1px solid #dce5f0;border-radius:8px}.ev-xml-table table{border-collapse:collapse;width:100%;min-width:790px;font-size:12px}.ev-xml-table th,.ev-xml-table td{padding:10px;border-bottom:1px solid #e5ebf3;text-align:left}.ev-xml-table th{background:#f1f5fb}.ev-xml-footer{padding:15px 23px;border-top:1px solid #dce5f0;display:flex;justify-content:space-between;align-items:center;gap:12px}.ev-xml-footer span{font-size:12px;color:#64748b}.ev-xml-footer button{border:0;border-radius:8px;background:#0b2454;color:#fff;font-weight:700;padding:11px 18px;cursor:pointer}@media(max-width:650px){.ev-xml-overlay{padding:7px}.ev-xml-modal{max-height:calc(100dvh - 14px)}.ev-xml-details{grid-template-columns:1fr}.ev-xml-content{padding:14px}}
+.ev-xml-modal{width:min(1380px,100%)!important}.ev-xml-head{padding:12px 20px!important}.ev-xml-head h2{font-weight:750!important;font-size:21px!important}.ev-xml-file input{background:#f8fbff}.ev-xml-details>div{background:#f3f7fd!important;border:1px solid #e0e9f6}.ev-xml-supplier{padding:13px 17px!important}.ev-xml-supplier h3{font-size:14px!important}.ev-xml-footer{background:#fff;box-shadow:0 -5px 18px #0b24540a}.ev-xml-footer .ev-xml-save{padding:13px 18px!important;font-size:14px}.ev-xml-overlay{position:fixed;inset:0;z-index:1200;background:#07162fa8;display:flex;align-items:center;justify-content:center;padding:18px}.ev-xml-modal{background:#fff;border-radius:15px;width:min(1080px,100%);max-height:calc(100dvh - 36px);display:flex;flex-direction:column;overflow:hidden;color:#10234b;box-shadow:0 24px 70px #06152c66}.ev-xml-head{padding:20px 23px;border-bottom:1px solid #dce5f0;display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.ev-xml-head h2{font-size:21px;margin:0}.ev-xml-head p{font-size:13px;color:#60728a;margin:7px 0 0}.ev-xml-head button{border:0;background:#edf3fa;color:#18365f;border-radius:8px;width:34px;height:34px;font-size:24px;cursor:pointer}.ev-xml-content{padding:20px 23px;overflow:auto;min-height:180px}.ev-xml-file{display:flex;flex-direction:column;gap:10px;font-size:13px;font-weight:700}.ev-xml-file input{border:1px dashed #9bb4d8;padding:17px;border-radius:9px;max-width:100%;font-weight:400}.ev-xml-small{font-size:12px;color:#64748b}.ev-xml-error{background:#fff0ee;color:#9c2f21;padding:12px;border-radius:8px}.ev-xml-notice{background:#eff5fd;padding:12px;border-radius:8px;font-size:12px;margin:18px 0}.ev-xml-details{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ev-xml-details>div{display:flex;flex-direction:column;gap:6px;padding:13px;background:#f3f6fb;border-radius:9px;min-width:0;overflow-wrap:anywhere}.ev-xml-details small,.ev-xml-details span{font-size:12px;color:#60728a}.ev-xml-details strong{font-size:14px}.ev-xml-key{font-size:12px;overflow-wrap:anywhere}.ev-xml-table{overflow:auto;border:1px solid #dce5f0;border-radius:8px}.ev-xml-table table{border-collapse:collapse;width:100%;min-width:790px;font-size:12px}.ev-xml-table th,.ev-xml-table td{padding:10px;border-bottom:1px solid #e5ebf3;text-align:left}.ev-xml-table th{background:#f1f5fb}.ev-xml-footer{padding:15px 23px;border-top:1px solid #dce5f0;display:flex;justify-content:space-between;align-items:center;gap:12px}.ev-xml-footer span{font-size:12px;color:#64748b}.ev-xml-footer button{border:0;border-radius:8px;background:#0b2454;color:#fff;font-weight:700;padding:11px 18px;cursor:pointer}@media(max-width:650px){.ev-xml-overlay{padding:7px}.ev-xml-modal{max-height:calc(100dvh - 14px)}.ev-xml-details{grid-template-columns:1fr}.ev-xml-content{padding:14px}}
+ .ev-xml-content{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}.ev-xml-head,.ev-xml-footer{flex-shrink:0}.ev-price-scroll th{position:sticky;top:0;z-index:1}.ev-draft-overlay{position:fixed;inset:0;z-index:9999;background:#07162fa8;display:grid;place-items:center;padding:16px}.ev-draft-dialog{width:min(480px,100%);background:#fff;color:#10234b;border-radius:14px;overflow:hidden;box-shadow:0 20px 60px #0005}.ev-draft-head{display:flex;align-items:center;justify-content:space-between;background:#102653;color:white;padding:14px 18px;gap:12px}.ev-draft-head h3{margin:0;font-size:16px;font-weight:700}.ev-draft-head button{color:white;background:transparent;border:1px solid #ffffff40;border-radius:7px;width:32px;height:32px;font-size:22px;cursor:pointer}.ev-draft-body{padding:20px}.ev-draft-body p{font-size:13px;color:#64748b;margin:8px 0 18px;line-height:1.5}.ev-draft-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ev-draft-body button{padding:11px 8px;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;border:1px solid transparent}.ev-draft-body button:disabled{opacity:.5;cursor:not-allowed}.ev-draft-discard{background:#fde8e8;color:#991b1b}.ev-draft-save{background:#087b42;color:white}.ev-draft-continue{width:100%;margin-top:10px;background:white;color:#102653;border-color:#cbd8e8!important}
     `}</style>
   </div>;
 }
