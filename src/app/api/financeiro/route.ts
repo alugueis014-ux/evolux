@@ -15,7 +15,7 @@ export async function GET(req:NextRequest){
  const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;if(!url||!key)throw Error('Configuração ausente');
  const db=createClient(url,key,{global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
  const turnos=[];
- for(let o=0;;o+=200){const r=await c.admin.from('caixa_turnos').select('id,numero,funcionario_id,fechado_em').eq('empresa_id',f.empresaId).eq('situacao','fechado').gte('fechado_em',inicio.toISOString()).lt('fechado_em',fim.toISOString()).order('fechado_em').order('id').range(o,o+199);if(r.error)throw r.error;turnos.push(...r.data);if(r.data.length<200)break;}
+ for(let o=0;;o+=200){const r=await c.admin.from('caixa_turnos').select('id,numero,funcionario_id,aberto_em,fechado_em').eq('empresa_id',f.empresaId).eq('situacao','fechado').gte('aberto_em',inicio.toISOString()).lt('aberto_em',fim.toISOString()).order('aberto_em').order('id').range(o,o+199);if(r.error)throw r.error;turnos.push(...r.data);if(r.data.length<200)break;}
  const fechamentos=[];
  for(let inicioLote=0;inicioLote<turnos.length;inicioLote+=4){
  const loteFechamentos=await Promise.all(turnos.slice(inicioLote,inicioLote+4).map(async t=>{
@@ -34,7 +34,7 @@ export async function GET(req:NextRequest){
  valores.dinheiro+=cent(r.crediario_dinheiro);valores.pix+=cent(r.crediario_pix);valores.cartao_crediario+=cent(r.crediario_cartao);
  valores.dinheiro+=cent(r.trocas_dinheiro)-cent(r.reembolsos_dinheiro);valores.pix+=cent(r.trocas_pix)-cent(r.reembolsos_pix);
  if(cent(r.trocas_cartao)!==0||cent(r.reembolsos_cartao)!==0)throw Error('Turno '+t.numero+': troca/reembolso em cartão sem modalidade e taxa histórica registradas.');
- return {id:fechamento.data.id,caixa_turno_id:t.id,turno_numero:t.numero,fechado_em:t.fechado_em,operador:nome.data?.nome||'Não identificado',diferenca:fechamento.data.diferenca,...Object.fromEntries(Object.entries(valores).map(([k,v])=>[k,v/100]))};
+ return {id:fechamento.data.id,caixa_turno_id:t.id,turno_numero:t.numero,aberto_em:t.aberto_em,fechado_em:t.fechado_em,operador:nome.data?.nome||'Não identificado',diferenca:fechamento.data.diferenca,...Object.fromEntries(Object.entries(valores).map(([k,v])=>[k,v/100]))};
  }));for(const f of loteFechamentos)if(f)fechamentos.push(f);
  }
  const empresa=await db.from('empresas').select('razao_social,nome_fantasia,documento').eq('id',f.empresaId).single();if(empresa.error)throw empresa.error;

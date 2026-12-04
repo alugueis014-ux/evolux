@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { excelLivro, imprimirLivro, type LinhaLivro } from "@/lib/exportar-livro-caixa";
 import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 
-type Fechamento = { id:string; turno_numero:number; fechado_em:string; operador:string; dinheiro:number; pix:number; debito:number; credito:number; cartao_crediario:number; taxas:number; diferenca:number };
+type Fechamento = { id:string; turno_numero:number; aberto_em:string; fechado_em:string; operador:string; dinheiro:number; pix:number; debito:number; credito:number; cartao_crediario:number; taxas:number; diferenca:number };
 const formas = ['dinheiro','pix','debito','credito','cartao_crediario'] as const;
 const rotulos = ['Dinheiro','PIX','Débito','Crédito','Cartão crediário (bruto)'];
 const soma = (rows:Fechamento[]) => Object.fromEntries(formas.map(k=>[k,rows.reduce((a,r)=>a+Math.round(r[k]*100),0)/100])) as Record<typeof formas[number],number>;
@@ -52,7 +52,7 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
   }, [detalhe, onClose]);
   const linhas = useMemo(() => {
     const mapa = new Map<string,Fechamento[]>();
-    for(const f of fechamentos){const dia=diaLocal(f.fechado_em);mapa.set(dia,[...(mapa.get(dia)||[]),f]);}
+    for(const f of fechamentos){const dia=diaLocal(f.aberto_em);mapa.set(dia,[...(mapa.get(dia)||[]),f]);}
     return [...mapa].sort(([a],[b])=>b.localeCompare(a)).map(([dia,turnos])=>({dia,turnos:turnos.sort((a,b)=>a.turno_numero-b.turno_numero),valores:soma(turnos)}));
   },[fechamentos]);
   const totais=soma(fechamentos);
@@ -64,7 +64,7 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
     const [ano,m]=mes.split('-').map(Number);const ultimo=new Date(Date.UTC(ano,m,0)).getUTCDate();
     const linhasExport:LinhaLivro[]=[{tipo:'cabecalho',celulas:['LIVRO DE CAIXA']},{tipo:'cabecalho',celulas:[empresa.nome_fantasia||empresa.razao_social]},{tipo:'cabecalho',celulas:[`Razão social: ${empresa.razao_social} | CPF/CNPJ: ${empresa.documento||'Não informado'}`]},{tipo:'cabecalho',celulas:[`Período: 01/${mes.slice(5)}/${ano} a ${ultimo}/${mes.slice(5)}/${ano} | Emissão: ${new Date().toLocaleString('pt-BR')}`]},{tipo:'cabecalho',celulas:['Turno','Operador',...rotulos,'Sobra/Falta (dinheiro)','Total']}];
     for(const d of linhas){linhasExport.push({tipo:'dia',celulas:[d.dia.split('-').reverse().join('/')]});for(const t of d.turnos)linhasExport.push({tipo:'turno',celulas:[`Turno ${t.turno_numero}`,t.operador,...formas.map(k=>t[k]),Number(t.diferenca),total(t)+Number(t.diferenca)]});linhasExport.push({tipo:'total',celulas:['TOTAL DO DIA','',...formas.map(k=>d.valores[k]),somaDif(d.turnos),total(d.valores)+somaDif(d.turnos)]});}
-    linhasExport.push({tipo:'total',celulas:['TOTAL GERAL DO MÊS','',...formas.map(k=>totais[k]),somaDif(fechamentos),totalAjustado]},{tipo:'cabecalho',celulas:['Fechamentos aprovados. Cartões de vendas líquidos de taxas; cartão de crediário bruto; valores não representam necessariamente depósitos bancários. Contas pagas registradas abaixo.']});
+    linhasExport.push({tipo:'total',celulas:['TOTAL GERAL DO MÊS','',...formas.map(k=>totais[k]),somaDif(fechamentos),totalAjustado]},{tipo:'cabecalho',celulas:['Fechamentos aprovados, agrupados pela data de abertura do turno. Cartões de vendas líquidos de taxas; cartão de crediário bruto; valores não representam necessariamente depósitos bancários. Contas pagas registradas abaixo.']});
     linhasExport.push({tipo:'cabecalho',celulas:['CONTAS PAGAS NO MÊS']},...despesas.map(d=>({tipo:'cabecalho' as const,celulas:[d.pago_em,d.descricao,brl(Number(d.valor_pago))]})),{tipo:'cabecalho',celulas:['Total de contas pagas',brl(despesasTotal)]},{tipo:'cabecalho',celulas:['Diferença gerencial parcial',brl(diferencaGerencial)]});
     if(tipo==='excel')excelLivro(linhasExport,mes);else imprimirLivro(linhasExport,mes,tipo==='pdf');
   }catch(e){setErroExportacao(e instanceof Error?e.message:'Falha ao exportar.');}};
@@ -76,7 +76,7 @@ export default function FinanceiroModal({ onClose }: { onClose: () => void }) {
 
       <div className="ev-fin-controls"><label>Mês de referência <input type="month" value={mes} onChange={e => setMes(e.target.value)} /></label><div className="ev-fin-export"><button disabled={bloqueado} onClick={()=>exportar('imprimir')}>Imprimir</button><button disabled={bloqueado} onClick={()=>exportar('pdf')}>Exportar PDF</button><button disabled={bloqueado} onClick={()=>exportar('excel')}>Exportar Excel</button></div></div>
       {!erro&&!carregando&&<div className="ev-fin-summary">{formas.map((k,i)=><div key={k}><small>{rotulos[i]}</small><strong>{brl(totais[k])}</strong></div>)}</div>}
-      <p className="ev-fin-note">Sobra/Falta refere-se ao dinheiro contado na gaveta. Recebimentos líquidos por data de fechamento aprovado, incluindo trocas. Cartões de vendas com taxas históricas descontadas; cartão de crediário em valor bruto, sem modalidade ou taxa histórica; não representam necessariamente depósitos bancários. Contas pagas são consideradas pela data de pagamento; a diferença gerencial inclui sobras e faltas, não representa saldo bancário nem lucro contábil.</p>
+      <p className="ev-fin-note">Sobra/Falta refere-se ao dinheiro contado na gaveta. Recebimentos líquidos agrupados pela data de abertura do turno (somente fechamentos aprovados), incluindo trocas. Cartões de vendas com taxas históricas descontadas; cartão de crediário em valor bruto, sem modalidade ou taxa histórica; não representam necessariamente depósitos bancários. Contas pagas são consideradas pela data de pagamento; a diferença gerencial inclui sobras e faltas, não representa saldo bancário nem lucro contábil.</p>
       {erroExportacao&&<div className="ev-fin-error" role="alert">{erroExportacao}</div>}
       {erro&&<div className="ev-fin-error" role="alert">{erro}</div>}
       <div className="ev-fin-table"><table><thead><tr><th>Dia / Turno</th><th>Operador</th>{rotulos.map(r=><th key={r}>{r}</th>)}<th>Sobra/Falta</th><th>Total</th><th>Ações</th></tr></thead><tbody>
