@@ -1,0 +1,6 @@
+EVOLUX 1.8.1 — entrega parcial para homologação
+Não publicar. Backup e banco de testes antes de executar os SQLs.
+SQLs novos, na ordem: Compras - Estrutura de custos e historico.sql; Compras - Finalizacao com custos e duplicatas.sql.
+Preserve .env.local e .git locais. Extraia sobre uma cópia do projeto. npm install se necessário; npm run dev.
+Implementado no código: três campos no cadastro, custos históricos na nota, leitura de ST/FCP-ST destacado, frete/seguro/IPI/desconto/outras despesas, duplicatas do XML e gravação na mesma transação da entrada. Custos antigos não preenchidos artificialmente. Rascunhos antigos devem ser reimportados. Custos calculados assumem tributos destacados não recuperáveis; validar com contador. Não confundir ST retido anteriormente com ST adicional. Histórico de movimentos com produto repetido na mesma nota não é preenchido automaticamente; consultar itens da nota.
+Pendente: edição integral de NF-e, regularização de boletos antigos, edição manual de parcelas, categoria financeira por ID, lotes, histórico completo de vendas, correção crediário/Livro de Caixa, cadastro compartilhado NF-e, revisão visual completa e testes de integração. Não foi realizado build completo nem execução SQL.

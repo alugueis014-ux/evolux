@@ -212,3 +212,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .ev-pag-duas-colunas .ev-pag-desconto .ev-pag-linha {display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,145px);gap:8px;align-items:center;}
 .ev-pag-overlay-ajustado .ev-pag-duas-colunas .ev-pag-valor-receber {padding:12px!important;}
 @media(max-width:650px){.ev-pag-overlay-ajustado .ev-pag-duas-colunas {grid-template-columns:minmax(0,1fr);gap:12px;padding:8px 12px;}}
+/* EVOLUX 1.8.1: alinhamento de valores nas conferências */
+.ev-price-scroll table,.ev-ne-table table,.ev-history-list table{width:100%;font-variant-numeric:tabular-nums}
+.ev-price-scroll th,.ev-price-scroll td,.ev-ne-table th,.ev-ne-table td,.ev-history-list th,.ev-history-list td{vertical-align:middle;padding:8px 6px;overflow-wrap:anywhere}
+.ev-price-scroll th:nth-child(n+4),.ev-price-scroll td:nth-child(n+4),.ev-ne-detail th:nth-child(n+4),.ev-ne-detail td:nth-child(n+4){text-align:right}
+.ev-history-summary{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}

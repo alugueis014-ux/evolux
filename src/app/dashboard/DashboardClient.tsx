@@ -41,10 +41,10 @@ const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const supabase = url && key ? createClient(url, key) : null;
 
-type Produto = { id: string; codigo: number; codigo_barras: string | null; descricao: string; preco_custo: number; preco_venda: number; estoque_atual: number; ativo: boolean };
-type ProdutoForm = { descricao: string; codigo_barras: string; unidade: string; preco_custo: string; preco_venda: string; ativo: boolean; estoque_atual: string };
-type Movimento = { id: string; tipo: "entrada" | "saida"; quantidade: number; custo_unitario: number | null; numero_nota: string | null; motivo: string | null; created_at: string };
-const formInicial: ProdutoForm = { descricao:"", codigo_barras:"", unidade:"UN", preco_custo:"0", preco_venda:"0", ativo:true, estoque_atual:"0" };
+type Produto = { id: string; codigo: number; codigo_barras: string | null; descricao: string; preco_custo: number; preco_custo_st?: number | null; preco_venda: number; estoque_atual: number; ativo: boolean };
+type ProdutoForm = { descricao: string; codigo_barras: string; unidade: string; preco_custo: string; preco_custo_st: string; preco_venda: string; ativo: boolean; estoque_atual: string };
+type Movimento = { id: string; tipo: "entrada" | "saida"; quantidade: number; custo_unitario: number | null; custo_unitario_st?: number | null; numero_nota: string | null; motivo: string | null; created_at: string };
+const formInicial: ProdutoForm = { descricao:"", codigo_barras:"", unidade:"UN", preco_custo:"0", preco_custo_st:"", preco_venda:"0", ativo:true, estoque_atual:"0" };
 const moeda = (n: number) => Number(n).toLocaleString("pt-BR", { style:"currency", currency:"BRL" });
 
 type IconName = "book" | "box" | "users" | "layers" | "cart" | "cash" | "wallet" | "truck" | "file" | "cloud" | "logout" | "home" | "bell";
@@ -429,7 +429,7 @@ export default function Dashboard() {
     if (!alvo) return;
     setSelecionado(alvo);
     setVencimento(""); setAbaProduto("dados"); setEditandoId(alvo.id);
-    setFormProduto({ descricao: alvo.descricao, codigo_barras: alvo.codigo_barras ?? "", unidade: "UN", preco_custo: String(alvo.preco_custo), preco_venda: String(alvo.preco_venda), ativo: alvo.ativo, estoque_atual: String(alvo.estoque_atual) });
+    setFormProduto({ descricao: alvo.descricao, codigo_barras: alvo.codigo_barras ?? "", unidade: "UN", preco_custo: String(alvo.preco_custo), preco_custo_st: alvo.preco_custo_st == null ? "" : String(alvo.preco_custo_st), preco_venda: String(alvo.preco_venda), ativo: alvo.ativo, estoque_atual: String(alvo.estoque_atual) });
     setFormErro(""); setCadastroAberto(true);
   }
 
@@ -465,7 +465,7 @@ export default function Dashboard() {
   async function carregarMovimentos(produtoId: string) {
     if (!supabase || !empresaId) return;
     const {data,error} = await supabase.from("produto_movimentacoes")
-      .select("id,tipo,quantidade,custo_unitario,numero_nota,motivo,created_at")
+      .select("id,tipo,quantidade,custo_unitario,custo_unitario_st,numero_nota,motivo,created_at")
       .eq("empresa_id",empresaId).eq("produto_id",produtoId)
       .order("created_at",{ascending:false}).limit(500);
     if (error) {setMovErro("Não foi possível carregar o histórico: " + error.message); return;}
@@ -510,6 +510,8 @@ export default function Dashboard() {
     const numero = (valor: string) => Number(valor.replace(",", "."));
     const custo = numero(formProduto.preco_custo);
     const venda = numero(formProduto.preco_venda);
+    const custoSt = formProduto.preco_custo_st.trim() ? numero(formProduto.preco_custo_st) : null;
+    if(custoSt !== null && (!Number.isFinite(custoSt)||custoSt<custo)){setFormErro("Confira o custo com ST.");return;}
 
     if ([custo, venda].some(n => !Number.isFinite(n)) || custo < 0 || venda < 0) {
       setFormErro("Confira os valores: custo e venda não podem ser negativos."); return;
@@ -530,7 +532,7 @@ export default function Dashboard() {
     const { error } = editandoId
       ? await supabase.from("produtos").update(campos).eq("empresa_id", empresaId).eq("id", editandoId)
       : await supabase.from("produtos").insert({ ...campos, empresa_id: empresaId,
-          preco_custo: custo, estoque_atual: 0, estoque_minimo: 0 });
+          preco_custo: custo, preco_custo_st: custoSt, estoque_atual: 0, estoque_minimo: 0 });
     if (error) {
       setSalvandoProduto(false);
       setFormErro(error.code === "23505" ? "Este código de barras já está cadastrado nesta empresa." : `Não foi possível salvar: ${error.message}`);
@@ -719,9 +721,9 @@ export default function Dashboard() {
             <label className="ev-wide">Descrição do produto *<input required maxLength={200} name="descricao" value={formProduto.descricao} onChange={e => setFormProduto(f => ({...f, descricao:e.target.value}))} autoFocus /></label>
             <label>Código de barras (EAN/GTIN)<input maxLength={40} name="codigo_barras" value={formProduto.codigo_barras} onChange={e => setFormProduto(f => ({...f, codigo_barras:e.target.value}))} /></label>
             <label>Unidade<select value={formProduto.unidade} onChange={e => setFormProduto(f => ({...f, unidade:e.target.value}))}>{["UN","CX","KG","G","LT","ML","PCT","PAR","M","M2"].map(u => <option key={u}>{u}</option>)}</select></label>
-            <label>Preço de custo (R$) — {editandoId ? "última compra" : "referência inicial"}<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_custo} disabled={Boolean(editandoId)} onChange={e => setFormProduto(f => ({...f, preco_custo:e.target.value}))} /></label>
-            <label>Preço de venda (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_venda} onChange={e => setFormProduto(f => ({...f, preco_venda:e.target.value}))} /></label>
-            <label>Estoque atual {editandoId ? "(editável)" : "(inicial: 0)"}<NumericInput scale={3} decimalSeparator="." type="number" min="0" step="0.001" value={formProduto.estoque_atual} disabled={!editandoId} onChange={e => setFormProduto(f => ({...f, estoque_atual:e.target.value}))} title={editandoId ? "Informe a quantidade real e pressione F12" : "No novo produto o estoque começa em zero"} /></label>
+            <div className="ev-wide" style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:12}}><label>Custo (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_custo} disabled={Boolean(editandoId)} onChange={e => setFormProduto(f => ({...f, preco_custo:e.target.value}))} /></label>
+            <label>Custo com ST (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" placeholder="Não informado" disabled={Boolean(editandoId)} value={formProduto.preco_custo_st} onChange={e=>setFormProduto(f=>({...f,preco_custo_st:e.target.value}))}/></label><label>Valor de venda (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_venda} onChange={e => setFormProduto(f => ({...f, preco_venda:e.target.value}))} /></label>
+            </div><label>Estoque atual {editandoId ? "(editável)" : "(inicial: 0)"}<NumericInput scale={3} decimalSeparator="." type="number" min="0" step="0.001" value={formProduto.estoque_atual} disabled={!editandoId} onChange={e => setFormProduto(f => ({...f, estoque_atual:e.target.value}))} title={editandoId ? "Informe a quantidade real e pressione F12" : "No novo produto o estoque começa em zero"} /></label>
             <label>Vencimento<input type="date" value={vencimento} disabled={!editandoId} onChange={e=>setVencimento(e.target.value)} title="Informe a validade das unidades ainda sem lote cadastrado" />{editandoId && <small>{(estoqueDados?.lotes||[]).filter(l=>l.produto_id===editandoId).map(l=>`${l.validade.split('-').reverse().join('/')} (${l.quantidade} un.)`).join(' · ') || 'Opcional — unidades sem validade cadastrada'}</small>}</label>
             <label className="ev-active-label">Situação <span><input type="checkbox" checked={formProduto.ativo} onChange={e => setFormProduto(f => ({...f, ativo:e.target.checked}))} /> {formProduto.ativo ? "Ativo" : "Inativo"}</span></label>
           </div>
@@ -734,9 +736,9 @@ export default function Dashboard() {
       <section className="ev-form-modal ev-history-modal" role="dialog" aria-modal="true" aria-labelledby="ev-history-title">
         <div className="ev-product-heading"><div><h2 id="ev-history-title"><Icon name="box" size={23}/> Histórico — {selecionado.descricao}</h2><p>Entradas e saídas separadas. O custo da última compra aparece em destaque.</p></div><button type="button" className="ev-product-close" onClick={() => setHistoricoAberto(false)}>×</button></div>
         <div className="ev-history-body">
-          <div className="ev-history-summary"><div><small>Último custo de compra</small><strong>{(() => {const ultima = movimentos.find(m => m.tipo === "entrada");return ultima && ultima.custo_unitario !== null ? moeda(ultima.custo_unitario) : "Sem compras";})()}</strong></div><div><small>Estoque atual</small><strong>{produtos.find(p=>p.id===selecionado.id)?.estoque_atual ?? selecionado.estoque_atual}</strong></div></div>
+          <div className="ev-history-summary"><div><small>Último custo sem ST</small><strong>{(() => {const ultima = movimentos.find(m => m.tipo === "entrada");return ultima && ultima.custo_unitario !== null ? moeda(ultima.custo_unitario) : "Sem compras";})()}</strong></div><div><small>Último custo com ST</small><strong>{selecionado.preco_custo_st == null ? "Não informado" : moeda(selecionado.preco_custo_st)}</strong></div><div><small>Estoque atual</small><strong>{produtos.find(p=>p.id===selecionado.id)?.estoque_atual ?? selecionado.estoque_atual}</strong></div></div>
           <div className="ev-history-tabs"><button type="button" className={abaHistorico === "entrada" ? "active" : ""} onClick={() => {setAbaHistorico("entrada");setMovErro("");}}>Entradas</button><button type="button" className={abaHistorico === "saida" ? "active" : ""} onClick={() => {setAbaHistorico("saida");setMovErro("");}}>Saídas</button></div>
-          <div className="ev-history-list"><table className="ev-product-table"><thead><tr><th>Data</th><th>Quantidade</th><th>{abaHistorico === "entrada" ? "Custo unitário" : "Motivo"}</th><th>{abaHistorico === "entrada" ? "Nota fiscal" : "Operação"}</th></tr></thead><tbody>{movimentos.filter(m=>m.tipo===abaHistorico).map(m=><tr key={m.id} className="ev-product-row"><td>{new Date(m.created_at).toLocaleString("pt-BR")}</td><td>{m.quantidade}</td><td>{m.tipo === "entrada" ? moeda(m.custo_unitario ?? 0) : (m.motivo ?? "Saída")}</td><td>{m.tipo === "entrada" ? (m.numero_nota || "—") : "Saída"}</td></tr>)}{!movimentos.some(m=>m.tipo===abaHistorico)&&<tr><td colSpan={4} className="ev-product-empty">Nenhuma movimentação registrada.</td></tr>}</tbody></table></div>
+          <div className="ev-history-list"><table className="ev-product-table"><thead><tr><th>Data</th><th>Quantidade</th><th>{abaHistorico === "entrada" ? "Custo unitário" : "Motivo"}</th><th>Custo com ST</th><th>{abaHistorico === "entrada" ? "Nota fiscal" : "Operação"}</th></tr></thead><tbody>{movimentos.filter(m=>m.tipo===abaHistorico).map(m=><tr key={m.id} className="ev-product-row"><td>{new Date(m.created_at).toLocaleString("pt-BR")}</td><td>{m.quantidade}</td><td>{m.tipo === "entrada" ? moeda(m.custo_unitario ?? 0) : (m.motivo ?? "Saída")}</td><td>{m.custo_unitario_st == null ? "—" : moeda(m.custo_unitario_st)}</td><td>{m.tipo === "entrada" ? (m.numero_nota || "—") : "Saída"}</td></tr>)}{!movimentos.some(m=>m.tipo===abaHistorico)&&<tr><td colSpan={5} className="ev-product-empty">Nenhuma movimentação registrada.</td></tr>}</tbody></table></div>
           <p className="ev-history-readonly">Histórico somente para consulta. Entradas serão geradas pela importação de notas fiscais e saídas pelas vendas do PDV.</p>
         </div>
         <div className="ev-product-actions"><span className="ev-form-hint">O estoque é atualizado automaticamente após cada movimentação.</span><button type="button" onClick={() => setHistoricoAberto(false)}>Fechar</button></div>

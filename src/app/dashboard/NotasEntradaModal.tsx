@@ -1,17 +1,19 @@
 "use client";
+import {fetchGuia} from "@/lib/sessao-guia-client";
 import NumericInput from "../NumericInput";
 
-import {useEffect,useState} from "react";
+import {useEffect,useState,useRef} from "react";
 import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 import {temAteDuasCasas} from "@/lib/dinheiro";
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY||process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const db=url&&key?createClient(url,key):null;
 type Nota={id:string;numero:string;serie:string;chave_acesso:string;emissao:string|null;valor_total:number;created_at:string;fornecedor_id:string};
-type Item={id:string;numero_item:number;descricao_xml:string;codigo_fornecedor:string;quantidade:number;custo_unitario:number;valor_total:number};
+type Item={id:string;numero_item:number;descricao_xml:string;codigo_fornecedor:string;quantidade:number;custo_unitario:number;custo_sem_st:number|null;custo_com_st:number|null;preco_venda_entrada:number|null;valor_total:number};
 type PrecoItem={produto_id:string;variacao_id:string|null;atual:number;novo:string;erro?:string};
 const reais=(n:number)=>Number(n).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 export default function NotasEntradaModal({empresaId,onClose}:{empresaId:string;onClose:()=>void}){
+ const excluindo=useRef(false);const [confirmacao,setConfirmacao]=useState<{nota:Nota;motivo:string}|null>(null),[pin,setPin]=useState(""),[ocupado,setOcupado]=useState(false);
  const [notas,setNotas]=useState<Nota[]>([]),[fornecedores,setFornecedores]=useState<Record<string,string>>({});
  const [pesquisa,setPesquisa]=useState(""),[erro,setErro]=useState(""),[carregando,setCarregando]=useState(true);
  const [precos,setPrecos]=useState<Record<string,PrecoItem>>({});
@@ -23,12 +25,26 @@ export default function NotasEntradaModal({empresaId,onClose}:{empresaId:string;
  const [n,f]=await Promise.all([db.from("nfe_entradas").select("id,numero,serie,chave_acesso,emissao,valor_total,created_at,fornecedor_id").eq("empresa_id",empresaId).order("created_at",{ascending:false}).limit(500),db.from("fornecedores").select("id,razao_social").eq("empresa_id",empresaId).limit(1000)]);
  if(!ativo)return;if(n.error||f.error)setErro((n.error||f.error)?.message||"Erro na consulta");else{setNotas(n.data||[]);setFornecedores(Object.fromEntries((f.data||[]).map(x=>[x.id,x.razao_social])));}setCarregando(false);}
  void carregar();return()=>{ativo=false};},[empresaId]);
- useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();if(editandoPreco)setEditandoPreco(null);else if(selecionada)setSelecionada(null);else onClose()}if(e.key==="F12"&&editandoPreco){e.preventDefault();document.getElementById("ev-ne-save-price")?.click()}if(e.key==="Delete"&&marcada){const alvo=e.target as HTMLElement|null;if(alvo?.closest("input,textarea,select,[contenteditable=true]"))return;e.preventDefault();solicitarExclusao()}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onClose,selecionada,marcada,editandoPreco]);
- function solicitarExclusao(){setErro("Exclusão ainda não habilitada: precisamos validar a rotina SQL de estorno do estoque, inclusive conversões CX/UN. Nenhum registro foi alterado.");}
+ useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();if(editandoPreco)setEditandoPreco(null);else if(selecionada)setSelecionada(null);else onClose()}if(e.key==="F12"&&editandoPreco){e.preventDefault();document.getElementById("ev-ne-save-price")?.click()}if(e.key==="Delete"&&marcada){const alvo=e.target as HTMLElement|null;if(alvo?.closest("input,textarea,select,[contenteditable=true]"))return;e.preventDefault();void solicitarExclusao(marcada)}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onClose,selecionada,marcada,editandoPreco]);
+ async function solicitarExclusao(n:Nota){
+ if(!db||excluindo.current)return;
+ if(!window.confirm(`Excluir NF-e ${n.numero} e estornar o estoque?`))return;
+ const motivo=window.prompt("Motivo da exclusão:");if(!motivo?.trim())return;
+ setConfirmacao({nota:n,motivo});setPin("");setErro("");
+ }
+ async function confirmarExclusao(){
+ if(!db||!confirmacao||excluindo.current)return;
+ excluindo.current=true;setOcupado(true);setErro("");
+ try{const {data:{session}}=await db.auth.getSession();if(!session)throw new Error("Sessão inválida");
+ const res=await fetchGuia('/api/notas-entrada',{method:'POST',headers:{Authorization:`Bearer ${session.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({empresaId,notaId:confirmacao.nota.id,pin,motivo:confirmacao.motivo})});
+ const d=await res.json();if(!res.ok)throw new Error(d.error||"Exclusão bloqueada");
+ setNotas(old=>old.filter(x=>x.id!==confirmacao.nota.id));setMarcada(null);setSelecionada(null);setConfirmacao(null);
+ }catch(e){setErro(e instanceof Error?e.message:"Falha na exclusão");}finally{setPin("");excluindo.current=false;setOcupado(false);}
+ }
  async function abrir(n:Nota){
   setSelecionada(n);setItens([]);setPrecos({});setEditandoPreco(null);setAvisoPreco("");setErro("");setCarregandoItens(true);
   if(!db){setErro("Conexão indisponível.");setCarregandoItens(false);return;}
-  const {data,error}=await db.from("nfe_entrada_itens").select("id,numero_item,descricao_xml,codigo_fornecedor,quantidade,custo_unitario,valor_total").eq("empresa_id",empresaId).eq("entrada_id",n.id).order("numero_item");
+  const {data,error}=await db.from("nfe_entrada_itens").select("id,numero_item,descricao_xml,codigo_fornecedor,quantidade,custo_unitario,custo_sem_st,custo_com_st,preco_venda_entrada,valor_total").eq("empresa_id",empresaId).eq("entrada_id",n.id).order("numero_item");
   if(error){setErro(error.message);setCarregandoItens(false);return;}
   const lista=(data||[]) as Item[];setItens(lista);
   const codigos=[...new Set(lista.map(i=>i.codigo_fornecedor).filter(Boolean))];
@@ -70,10 +86,10 @@ export default function NotasEntradaModal({empresaId,onClose}:{empresaId:string;
  const filtradas=notas.filter(n=>[n.numero,n.serie,n.chave_acesso,fornecedores[n.fornecedor_id]||""].some(v=>v.toLowerCase().includes(pesquisa.toLowerCase())));
  return <div className="ev-ne-overlay"><section className="ev-ne-modal" role="dialog" aria-modal="true" aria-label="Notas fiscais de entrada"><header><div><h2>Notas Fiscais de Entrada</h2><p>Notas importadas e registradas no estoque</p></div><button type="button" onClick={onClose} aria-label="Fechar">×</button></header><div className="ev-ne-content">
  <label>Pesquisar nota<input value={pesquisa} onChange={e=>setPesquisa(e.target.value)} placeholder="Número, fornecedor ou chave de acesso"/></label>
- {erro&&<p className="ev-ne-error" role="alert">{erro}</p>}{carregando?<p>Consultando notas...</p>:<div className="ev-ne-table"><table><thead><tr><th>NF-e / Série</th><th>Fornecedor</th><th>Data da entrada</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>{filtradas.map(n=><tr key={n.id} onClick={()=>setMarcada(n)} className={marcada?.id===n.id?"ev-ne-selected":""} aria-selected={marcada?.id===n.id}><td>{n.numero} / {n.serie}</td><td>{fornecedores[n.fornecedor_id]||"Fornecedor"}</td><td>{new Date(n.created_at).toLocaleString("pt-BR")}</td><td>{reais(n.valor_total)}</td><td><span className="ev-ne-ok">Importada</span></td><td><button type="button" onClick={()=>{setMarcada(n);void abrir(n)}}>Visualizar</button> <button type="button" className="ev-ne-danger" onClick={()=>{setMarcada(n);solicitarExclusao()}}>Excluir</button></td></tr>)}{!filtradas.length&&<tr><td colSpan={6}>Nenhuma nota encontrada.</td></tr>}</tbody></table></div>}
+ {confirmacao&&<div className="ev-ne-detail"><strong>Confirmar exclusão da NF-e {confirmacao.nota.numero}</strong><p>PIN do administrador conectado</p><input type="password" value={pin} onChange={e=>setPin(e.target.value)} autoComplete="off"/> <button disabled={ocupado||!pin} onClick={()=>void confirmarExclusao()}>Confirmar exclusão</button> <button disabled={ocupado} onClick={()=>{setConfirmacao(null);setPin("")}}>Cancelar</button></div>}{erro&&<p className="ev-ne-error" role="alert">{erro}</p>}{carregando?<p>Consultando notas...</p>:<div className="ev-ne-table"><table><thead><tr><th>NF-e / Série</th><th>Fornecedor</th><th>Data da entrada</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>{filtradas.map(n=><tr key={n.id} onClick={()=>setMarcada(n)} className={marcada?.id===n.id?"ev-ne-selected":""} aria-selected={marcada?.id===n.id}><td>{n.numero} / {n.serie}</td><td>{fornecedores[n.fornecedor_id]||"Fornecedor"}</td><td>{new Date(n.created_at).toLocaleString("pt-BR")}</td><td>{reais(n.valor_total)}</td><td><span className="ev-ne-ok">Importada</span></td><td><button type="button" onClick={()=>{setMarcada(n);void abrir(n)}}>Visualizar</button> <button type="button" className="ev-ne-danger" onClick={()=>{setMarcada(n);void solicitarExclusao(n)}}>Excluir</button></td></tr>)}{!filtradas.length&&<tr><td colSpan={6}>Nenhuma nota encontrada.</td></tr>}</tbody></table></div>}
  {selecionada&&<div className="ev-ne-detail"><div className="ev-ne-detail-head"><strong>NF-e {selecionada.numero} — Itens da entrada</strong><button type="button" onClick={()=>{setSelecionada(null);setEditandoPreco(null)}}>Fechar detalhes</button></div><p>Chave de acesso: {selecionada.chave_acesso}</p>
  {avisoPreco&&<p className="ev-ne-success" role="status">{avisoPreco}</p>}
- {carregandoItens?<p>Carregando itens e preços...</p>:<div className="ev-ne-table"><table><thead><tr><th>Item</th><th>Descrição</th><th>Cód. fornecedor</th><th>Qtd.</th><th>Custo unitário XML</th><th>Total NF-e</th><th>Venda atual</th><th>Ação</th></tr></thead><tbody>{itens.map(i=>{const preco=precos[i.id];const editando=editandoPreco===i.id;return <tr key={i.id}><td>{i.numero_item}</td><td>{i.descricao_xml}</td><td>{i.codigo_fornecedor}</td><td>{i.quantidade}</td><td>{reais(i.custo_unitario)}</td><td>{reais(i.valor_total)}</td><td>{preco?editando?<NumericInput decimalSeparator="." className="ev-ne-price-input" type="number" min="0.01" step="0.01" aria-label={`Novo preço de venda de ${i.descricao_xml}`} value={preco.novo} onChange={e=>setPrecos(old=>({...old,[i.id]:{...old[i.id],novo:e.target.value}}))}/>:reais(preco.atual):"Sem vínculo"}</td><td>{preco?(editando?<><button type="button" id="ev-ne-save-price" disabled={salvandoPreco} onClick={()=>void salvarPreco(i)}>{salvandoPreco?"Salvando...":"Salvar (F12)"}</button> <button type="button" disabled={salvandoPreco} onClick={()=>setEditandoPreco(null)}>Cancelar</button></>:<button type="button" disabled={salvandoPreco} onClick={()=>{setErro("");setAvisoPreco("");setEditandoPreco(i.id)}}>Editar preço</button>):"—"}</td></tr>})}</tbody></table></div>}
+ {carregandoItens?<p>Carregando itens e preços...</p>:<div className="ev-ne-table"><table><thead><tr><th>Item</th><th>Descrição</th><th>Cód. fornecedor</th><th>Qtd.</th><th>Custo sem ST</th><th>Custo com ST</th><th>Venda na entrada</th><th>Total NF-e</th><th>Venda atual</th><th>Ação</th></tr></thead><tbody>{itens.map(i=>{const preco=precos[i.id];const editando=editandoPreco===i.id;return <tr key={i.id}><td>{i.numero_item}</td><td>{i.descricao_xml}</td><td>{i.codigo_fornecedor}</td><td>{i.quantidade}</td><td>{i.custo_sem_st==null?"—":reais(i.custo_sem_st)}</td><td>{i.custo_com_st==null?"—":reais(i.custo_com_st)}</td><td>{i.preco_venda_entrada==null?"—":reais(i.preco_venda_entrada)}</td><td>{reais(i.valor_total)}</td><td>{preco?editando?<NumericInput decimalSeparator="." className="ev-ne-price-input" type="number" min="0.01" step="0.01" aria-label={`Novo preço de venda de ${i.descricao_xml}`} value={preco.novo} onChange={e=>setPrecos(old=>({...old,[i.id]:{...old[i.id],novo:e.target.value}}))}/>:reais(preco.atual):"Sem vínculo"}</td><td>{preco?(editando?<><button type="button" id="ev-ne-save-price" disabled={salvandoPreco} onClick={()=>void salvarPreco(i)}>{salvandoPreco?"Salvando...":"Salvar (F12)"}</button> <button type="button" disabled={salvandoPreco} onClick={()=>setEditandoPreco(null)}>Cancelar</button></>:<button type="button" disabled={salvandoPreco} onClick={()=>{setErro("");setAvisoPreco("");setEditandoPreco(i.id)}}>Editar preço</button>):"—"}</td></tr>})}</tbody></table></div>}
  <p className="ev-ne-price-hint">A alteração atualiza o preço comercial do produto ou da variação vinculada. O estoque, o custo e os valores fiscais originais permanecem intactos. Cada preço é salvo individualmente.</p></div>}
 
  </div><footer><span>{marcada?`Selecionada: NF-e ${marcada.numero} · Del para solicitar exclusão`:"Selecione uma nota para visualizar ou solicitar exclusão."}</span><button type="button" onClick={onClose}>Fechar (Esc)</button></footer></section><style jsx>{`
