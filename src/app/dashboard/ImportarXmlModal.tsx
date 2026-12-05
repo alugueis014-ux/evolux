@@ -42,7 +42,7 @@ const formatarTelefone = (valor: string) => {
 const reais = (v: string) => { const n=Number(v); return Number.isFinite(n) ? n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}) : "—"; };
 
 export type CadastroXml = {fornecedorId:string;codigo:string;descricao:string;ean:string;unidade:string;custo:string;custoSt:string};
-export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void;onCadastrar?:(dados:CadastroXml,onSaved:()=>void)=>void}) {
+export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void;onCadastrar?:(dados:CadastroXml,onSaved:(custo:number,st:number|null)=>void,onCancel:()=>void)=>void}) {
   const [nota,setNota]=useState<NotaNfe|null>(null);
   const [ignorados,setIgnorados]=useState<string[]>([]);
   const [mostrarIgnorados,setMostrarIgnorados]=useState(false);
@@ -50,6 +50,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   const posicaoRef=useRef<number|null>(null);
   function guardarPosicao(){posicaoRef.current=conteudoRef.current?.scrollTop??null;}
   useLayoutEffect(()=>{if(posicaoRef.current!==null&&conteudoRef.current){conteudoRef.current.scrollTop=posicaoRef.current;posicaoRef.current=null;}},[ignorados]);
+  function restaurarPosicao(pos:number){requestAnimationFrame(()=>{if(conteudoRef.current)conteudoRef.current.scrollTop=pos;});}
   function restaurarItens(numero?:string){guardarPosicao();setItensProntos(false);setIgnorados(old=>numero===undefined?[]:old.filter(n=>n!==numero));}
 
   const ativos=useMemo(()=>nota?.itens.filter(i=>!ignorados.includes(i.numero))??[],[nota,ignorados]);
@@ -66,7 +67,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   const [finalizando,setFinalizando]=useState(false);
   const [finalizado,setFinalizado]=useState(false);
   const [resultado,setResultado]=useState("");
-  const [etapa,setEtapa]=useState<1|2>(1);
+  const [etapa,setEtapa]=useState<1|2|3>(1);
 
   const [pmcAtivo,setPmcAtivo]=useState<Record<string,boolean>>({});
   const [filtroPmc,setFiltroPmc]=useState("todos");
@@ -79,7 +80,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   const [notaDuplicada,setNotaDuplicada]=useState<{numero:string;serie:string;created_at:string}|null>(null);
   const [erroConsultaNota,setErroConsultaNota]=useState("");
   const [revisaoVinculos,setRevisaoVinculos]=useState(0);
-  const [custos,setCustos]=useState<Record<string,{sem?:string;com?:string}>>({});
+  const [custos,setCustos]=useState<Record<string,{sem?:string;com?:string;ignorarST?:boolean}>>({});
   const [fatores,setFatores]=useState<Record<string,string>>({});
   
 
@@ -95,13 +96,16 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   }, []);
 
   const [rascunhoKey,setRascunhoKey]=useState("");
-  const [rascunhos,setRascunhos]=useState<Array<{nota:NotaNfe;nomeArquivo:string;fatores:Record<string,string>;precos:typeof precos;custos?:typeof custos;ignorados?:string[];xml:string}>>([]);
+  const [rascunhos,setRascunhos]=useState<Array<{nota:NotaNfe;nomeArquivo:string;fatores:Record<string,string>;precos:typeof precos;custos?:typeof custos;ignorados?:string[];motivoFinanceiro?:string;xml:string}>>([]);
   const [xmlOriginal,setXmlOriginal]=useState("");
+  const [motivoFinanceiro,setMotivoFinanceiro]=useState("");
+  const [financeiroConfirmado,setFinanceiroConfirmado]=useState(false);
+  useEffect(()=>{setFinanceiroConfirmado(false); if(etapa!==1) conteudoRef.current?.scrollTo({top:0});},[etapa]);
   const [sair,setSair]=useState(false);
   useEffect(()=>{let ativo=true;void (async()=>{try{if(!supabase)return;const {data:{user}}=await supabase.auth.getUser();if(!user)return;const {data}=await supabase.from("empresa_usuarios").select("empresa_id").eq("usuario_id",user.id).limit(1);if(!ativo||!data?.length)return;const k=`evolux:nfe:rascunhos:${user.id}:${data[0].empresa_id}`;setRascunhoKey(k);setRascunhos(JSON.parse(localStorage.getItem(k)||"[]"));}catch{if(ativo)setErro("Não foi possível consultar os rascunhos locais.");}})();return()=>{ativo=false;};},[]);
-  function salvarRascunho(){if(!nota||!rascunhoKey)return false;try{const atuais=JSON.parse(localStorage.getItem(rascunhoKey)||"[]") as typeof rascunhos;const lista=[...atuais.filter(r=>r.nota.chave!==nota.chave),{nota,nomeArquivo,fatores,precos,custos,ignorados,xml:xmlOriginal}];localStorage.setItem(rascunhoKey,JSON.stringify(lista));setRascunhos(lista);return true;}catch{setErro("Não foi possível salvar o rascunho neste navegador.");return false;}}
+  function salvarRascunho(){if(!nota||!rascunhoKey)return false;try{const atuais=JSON.parse(localStorage.getItem(rascunhoKey)||"[]") as typeof rascunhos;const lista=[...atuais.filter(r=>r.nota.chave!==nota.chave),{nota,nomeArquivo,fatores,precos,custos,ignorados,motivoFinanceiro,xml:xmlOriginal}];localStorage.setItem(rascunhoKey,JSON.stringify(lista));setRascunhos(lista);return true;}catch{setErro("Não foi possível salvar o rascunho neste navegador.");return false;}}
   function removerRascunho(){if(!nota||!rascunhoKey)return;try{const atuais=JSON.parse(localStorage.getItem(rascunhoKey)||"[]") as typeof rascunhos;localStorage.setItem(rascunhoKey,JSON.stringify(atuais.filter(r=>r.nota.chave!==nota.chave)));}catch{}}
-  function retomar(r:typeof rascunhos[number]){setMostrarIgnorados(false);setNota(r.nota);setIgnorados(r.ignorados??[]);setNomeArquivo(r.nomeArquivo);setFornecedorDados(r.nota.fornecedorDados);setFatores(r.fatores);setCustos(r.custos??{});setPrecos(r.precos);setXmlOriginal(r.xml);setEtapa(1);setItensProntos(false);setDuplicidadeVerificada(false);setErro("");}
+  function retomar(r:typeof rascunhos[number]){setMostrarIgnorados(false);setNota(r.nota);setMotivoFinanceiro(r.motivoFinanceiro??"");setIgnorados(r.ignorados??[]);setNomeArquivo(r.nomeArquivo);setFornecedorDados(r.nota.fornecedorDados);setFatores(r.fatores);setCustos(r.custos??{});setPrecos(r.precos);setXmlOriginal(r.xml);setEtapa(1);setItensProntos(false);setDuplicidadeVerificada(false);setErro("");}
   function pedirSaida(){if(lendo||finalizando||carregandoPrecos||statusFornecedor==="salvando")return;if(!nota||finalizado){onClose();return;}setSair(true);}
 
   async function continuarPrecos(){
@@ -138,9 +142,15 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   })??false;
 
   function custoOriginal(i:ItemNfe,com:boolean){return i.custoBase==null?null:Math.round((i.custoBase+(com?(i.st??0):0))/(Number(i.quantidade)*Number(fatores[i.numero]??1))*10000)/10000;}
-  function temST(i:ItemNfe){return (i.st??0)>0;}
+  function temST(i:ItemNfe){return (i.st??0)>0&&!custos[i.numero]?.ignorarST;}
   function custoFinal(i:ItemNfe,com:boolean){if(com&&!temST(i))return custoFinal(i,false);const raw=custos[i.numero]?.[com?"com":"sem"];return raw===undefined?custoOriginal(i,com):raw.trim()===""?null:Number(raw.replace(",","."));}
   const custosValidos=ativos.every(i=>{const a=custoFinal(i,false),b=custoFinal(i,true);return a!==null&&b!==null&&Number.isFinite(a)&&Number.isFinite(b)&&a>=0&&b>=a&&custoOriginal(i,false)!==null;})??false;
+  const parcelas=nota?.duplicatas??[];
+  const totalCentavos=parcelas.reduce((a,d)=>a+Math.round(d.valor*100),0);
+  const diferenca=totalCentavos-Math.round(Number(nota?.valorTotal??0)*100);
+  function dataParcelaValida(v:string){if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v;}
+  const financeiroValido=parcelas.every(d=>d.parcela.trim()&&dataParcelaValida(d.vencimento)&&Number.isFinite(d.valor)&&d.valor>0&&Math.abs(d.valor*100-Math.round(d.valor*100))<0.00001)&&new Set(parcelas.map(d=>d.parcela.trim())).size===parcelas.length;
+  function alterarParcelas(novas:typeof parcelas){setFinanceiroConfirmado(false);setNota(old=>old?{...old,duplicatas:novas}:old);}
   const valoresValidos=ativos.every(i=>{
     const valor=Number(precos[i.numero]?.novo?.replace(",","."));
     const limite=pmcUnitario(i,Number(fatores[i.numero]??"1"));
@@ -160,7 +170,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   async function abrirArquivo(file:File|undefined) {
     setMostrarIgnorados(false);setNota(null);setIgnorados([]);setErro("");setNomeArquivo(file?.name??"");
     setFornecedorErro("");setFornecedorId("");setEmpresaId("");setEditandoFornecedor(false);
-    setEtapa(1);setFiltroPmc("todos");setFracionamentoConfirmado(false);setPrecos({});setFatores({});setCustos({});setErroPrecos("");setNotaDuplicada(null);setErroConsultaNota("");setChecandoDuplicidade(false);setDuplicidadeVerificada(false);setStatusFornecedor("indisponivel");setItensProntos(false);setFinalizando(false);setFinalizado(false);setResultado("");
+    setMotivoFinanceiro("");setEtapa(1);setFiltroPmc("todos");setFracionamentoConfirmado(false);setPrecos({});setFatores({});setCustos({});setErroPrecos("");setNotaDuplicada(null);setErroConsultaNota("");setChecandoDuplicidade(false);setDuplicidadeVerificada(false);setStatusFornecedor("indisponivel");setItensProntos(false);setFinalizando(false);setFinalizado(false);setResultado("");
     if(!file)return;
     if(!file.name.toLowerCase().endsWith(".xml")){setErro("Selecione um arquivo .xml de NF-e.");return;}
     if(file.size>12*1024*1024){setErro("O arquivo excede o limite de 12 MB.");return;}
@@ -231,7 +241,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
       else {setStatusFornecedor("nao_cadastrado");setEditandoFornecedor(true);}
     }
     void consultar();return()=>{cancelled=true;};
-  },[nota]);
+  },[nota?.chave,nota?.fornecedorDados]);
 
   useEffect(()=>{
     if(!nota||!empresaId||!supabase)return;
@@ -248,7 +258,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
       setChecandoDuplicidade(false);
     }
     void verificar();return()=>{cancelado=true};
-  },[nota,empresaId]);
+  },[nota?.chave,empresaId]);
 
   async function cadastrarFornecedor(){
     if(!supabase||!empresaId||statusFornecedor!=="nao_cadastrado")return;
@@ -273,11 +283,12 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   }
 
   async function finalizarEntrada(){
-    if(!supabase||!nota||!empresaId||!fornecedorId||!ativos.length||!itensProntos||finalizando||finalizado||etapa!==2||!custosValidos||!valoresValidos||checandoDuplicidade||!duplicidadeVerificada||notaDuplicada||erroConsultaNota||!conversoesValidas)return;
+    if(!supabase||!nota||!empresaId||!fornecedorId||!ativos.length||!itensProntos||finalizando||finalizado||etapa!==3||!financeiroConfirmado||!custosValidos||!financeiroValido||!valoresValidos||checandoDuplicidade||!duplicidadeVerificada||notaDuplicada||erroConsultaNota||!conversoesValidas)return;
     if(nota.modelo!=="55"||!/^[0-9]{44}$/.test(nota.chave)){setErro("NF-e modelo 55 com chave de 44 dígitos é obrigatória.");return;}
-    if(!window.confirm(`Finalizar a entrada da NF-e nº ${nota.numero} com os preços de venda conferidos?\n\nEsta operação atualizará o estoque e o custo dos ${ativos.length} itens. Não poderá ser repetida.`))return;
+    if(!window.confirm(`Finalizar a entrada da NF-e nº ${nota.numero} com os preços de venda e boletos conferidos?\n\nEsta operação atualizará o estoque e o custo dos ${ativos.length} itens. Não poderá ser repetida.`))return;
     setFinalizando(true);setErro("");setResultado("");
-    const {data,error}=await supabase.rpc("evolux_finalizar_entrada_xml_seletiva",{
+    const {data,error}=await supabase.rpc("evolux_finalizar_entrada_xml_seletiva_v183",{
+      p_motivo_financeiro:motivoFinanceiro.trim() || (parcelas.length && diferenca!==0 ? "Diferença financeira aceita na conferência das parcelas" : ""),
       p_ignorados:nota.itens.filter(i=>ignorados.includes(i.numero)),
       p_xml:xmlOriginal,p_duplicatas:nota.duplicatas??[],
       p_empresa_id:empresaId,p_fornecedor_id:fornecedorId,p_chave:nota.chave,
@@ -297,12 +308,12 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
 
   return <div className="ev-xml-overlay" role="presentation">
     <section className="ev-xml-modal" role="dialog" aria-modal="true" aria-labelledby="ev-xml-title">
-      <header className="ev-xml-head"><div><h2 id="ev-xml-title">Entrada de Nota Fiscal</h2><p>Etapa {etapa} de 2 · {etapa===1?"Cadastro e vínculo dos produtos":"Conferência dos preços de venda"}</p></div><button type="button" onClick={pedirSaida} aria-label="Fechar importação">×</button></header>
+      <header className="ev-xml-head"><div><h2 id="ev-xml-title">Entrada de Nota Fiscal</h2><p>Etapa {etapa} de 3 · {etapa===1?"Cadastro e vínculo dos produtos":etapa===2?"Conferência dos preços de venda":"Conferência financeira"}</p></div><button type="button" onClick={pedirSaida} aria-label="Fechar importação">×</button></header>
       <div className="ev-xml-content" ref={conteudoRef}>
         {!nota&&rascunhos.length>0&&<section className="ev-xml-notice ev-resume-list"><strong>Notas em andamento neste navegador</strong>{rascunhos.map(r=><button type="button" className="ev-resume-row" key={r.nota.chave} onClick={()=>retomar(r)}><span>NF-e {r.nota.numero} — {r.nota.fornecedor}</span><span aria-hidden="true">›</span></button>)}</section>}
         {sair&&<div role="presentation" className="ev-draft-overlay"><section role="dialog" aria-modal="true" aria-labelledby="ev-draft-title" className="ev-draft-dialog"><header className="ev-draft-head"><h3 id="ev-draft-title">Salvar progresso da nota fiscal</h3><button type="button" aria-label="Continuar conferência" onClick={()=>setSair(false)}>×</button></header><div className="ev-draft-body"><strong>Deseja salvar o progresso desta nota?</strong><p>Você poderá continuar neste navegador. Vínculos já confirmados permanecem cadastrados.</p><div className="ev-draft-actions"><button className="ev-draft-discard" type="button" onClick={()=>{removerRascunho();onClose();}}>Descartar rascunho</button><button className="ev-draft-save" type="button" disabled={!rascunhoKey} onClick={()=>{if(salvarRascunho())onClose();else setSair(false);}}>Salvar e sair</button></div><button className="ev-draft-continue" type="button" onClick={()=>setSair(false)}>Continuar conferência</button></div></section></div>}
 
-        <label className="ev-xml-file" style={{display:etapa===2?"none":undefined}}>Selecionar ou trocar arquivo XML<input type="file" accept=".xml,text/xml,application/xml" onChange={e=>void abrirArquivo(e.target.files?.[0])}/></label>
+        <label className="ev-xml-file" style={{display:etapa!==1?"none":undefined}}>Selecionar ou trocar arquivo XML<input type="file" accept=".xml,text/xml,application/xml" onChange={e=>void abrirArquivo(e.target.files?.[0])}/></label>
         {nomeArquivo&&<p className="ev-xml-small">Arquivo: {nomeArquivo}</p>}
         {lendo&&<p>Lendo arquivo...</p>}
         {erro&&<p className="ev-xml-error" role="alert">{erro}</p>}
@@ -313,7 +324,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
           
           {nota.modelo!=="55"&&<p className="ev-xml-error">Atenção: modelo {nota.modelo||"não identificado"}. A importação de entrada será destinada à NF-e modelo 55.</p>}
           <div className="ev-xml-details"><div><small>Fornecedor</small><strong>{nota.fornecedor||"Não informado"}</strong><span>Documento: {nota.cnpj||"—"}</span></div><div><small>Nota fiscal</small><strong>Nº {nota.numero||"—"} · Série {nota.serie||"—"}</strong><span>Emissão: {nota.emissao?new Date(nota.emissao).toLocaleString("pt-BR"):"—"}</span></div><div><small>Valor total da NF-e</small><strong>{reais(nota.valorTotal)}</strong><span>{nota.itens.length} item(ns)</span></div></div>
-           <div className="ev-xml-supplier" style={{display:etapa===2?"none":undefined}}>
+           <div className="ev-xml-supplier" style={{display:etapa!==1?"none":undefined}}>
              <h3>Fornecedor da NF-e</h3>
              {statusFornecedor==="consultando"&&<p>Consultando CNPJ no Supabase...</p>}
              {statusFornecedor==="existente"&&<p className="ev-xml-success">Fornecedor encontrado e vinculado para esta conferência.</p>}
@@ -336,14 +347,28 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
            {etapa===1&&ignorados.length>0&&<section className="ev-ignored-panel"><button type="button" className="ev-ignored-toggle" aria-expanded={mostrarIgnorados} onClick={()=>setMostrarIgnorados(v=>!v)}><strong>Itens ignorados ({ignorados.length})</strong><span>{mostrarIgnorados?"Recolher ▴":"Exibir ▾"}</span></button>{mostrarIgnorados&&<><table className="ev-ignored-table"><thead><tr><th>Item</th><th>Descrição do produto</th><th>Ação</th></tr></thead><tbody>{nota.itens.filter(i=>ignorados.includes(i.numero)).map(i=><tr key={i.numero}><td>{i.numero}</td><td>{i.descricao}</td><td><button type="button" className="ev-restore-item" onClick={()=>restaurarItens(i.numero)}>↶ Restaurar</button></td></tr>)}</tbody></table><div className="ev-ignored-footer"><button type="button" className="ev-restore-item" onClick={()=>{if(window.confirm("Restaurar todos os itens ignorados?"))restaurarItens();}}>Restaurar todos</button></div></>}</section>}
                      {statusFornecedor==="existente" && empresaId && fornecedorId && etapa===1 && <VincularItensXml
              empresaId={empresaId} fornecedorId={fornecedorId}
-             key={nota.chave+":"+revisaoVinculos} itens={ativos} itensConsulta={nota.itens} onStatusChange={setItensProntos}
-             onCadastrar={onCadastrar?(numero=>{const i=ativos.find(x=>x.numero===numero);if(!i)return;const fator=Number(fatores[numero]??1);onCadastrar({fornecedorId,codigo:i.codigo,descricao:i.descricao,ean:/^\d{8,14}$/.test(i.ean)?i.ean:"",unidade:fator>1?"UN":i.unidade||"UN",custo:String(custoFinal(i,false)??0),custoSt:temST(i)?String(custoFinal(i,true)??""):""},()=>{setItensProntos(false);setRevisaoVinculos(x=>x+1);});}):undefined}
+             key={nota.chave} revisao={revisaoVinculos} itens={ativos} itensConsulta={nota.itens} onStatusChange={setItensProntos}
+             onCadastrar={onCadastrar?(numero=>{const i=ativos.find(x=>x.numero===numero);if(!i)return;const fator=Number(fatores[numero]??1);const pos=conteudoRef.current?.scrollTop??0;onCadastrar({fornecedorId,codigo:i.codigo,descricao:i.descricao,ean:/^\d{8,14}$/.test(i.ean)?i.ean:"",unidade:fator>1?"UN":i.unidade||"UN",custo:String(custoFinal(i,false)??0),custoSt:temST(i)?String(custoFinal(i,true)??""):""},(custo,st)=>{setCustos(old=>({...old,[numero]:{sem:String(custo),com:st===null?undefined:String(st),ignorarST:st===null}}));setItensProntos(false);setRevisaoVinculos(x=>x+1);restaurarPosicao(pos);},()=>restaurarPosicao(pos));}):undefined}
              onIgnorar={numero=>{guardarPosicao();setItensProntos(false);setIgnorados(old=>[...new Set([...old,numero])]);}}
-             renderCustos={(numero,com)=>{const i=ativos.find(x=>x.numero===numero);if(!i)return null;if(com&&!temST(i))return <span style={{color:"#64748b"}}>—</span>;const k=com?"com":"sem";return <div className="ev-cost-field"><NumericInput decimalSeparator="." type="number" min="0" step="0.0001" aria-label={`${com?"Custo com ST":"Custo sem ST"} item ${i.numero}`} value={custos[i.numero]?.[k]??custoOriginal(i,com)?.toFixed(4)??""} onChange={e=>setCustos(old=>({...old,[i.numero]:{...old[i.numero],[k]:e.target.value}}))}/>{custos[i.numero]?.[k]!==undefined&&<button type="button" title="Restaurar custo XML" onClick={()=>setCustos(old=>{const next={...old[i.numero]};delete next[k];return {...old,[i.numero]:next};})}>↶</button>}</div>;}}
+             controleST={(()=>{
+               const elegiveis=ativos.filter(x=>(x.st??0)>0);
+               const todos=elegiveis.length>0&&elegiveis.every(temST);
+               const algum=elegiveis.some(temST);
+               return <button type="button" role="switch" aria-checked={todos} aria-label="Considerar ST em todos os itens elegíveis" title={todos?"Desativar ST de todos":"Ativar ST de todos"} disabled={!elegiveis.length} onClick={()=>{guardarPosicao();setCustos(old=>{const next={...old};for(const item of elegiveis)next[item.numero]={...old[item.numero],ignorarST:todos};return next;});}}><span style={{display:"inline-block",position:"relative",width:30,height:18,borderRadius:12,background:todos?"#16834b":algum?"#b7791f":"#a0a6af",flexShrink:0}}><span style={{position:"absolute",top:3,left:todos?15:algum?9:3,width:12,height:12,borderRadius:"50%",background:"white"}}/></span>{todos?"Desativar todos":"Ativar todos"}</button>;
+             })()}
+             renderCustos={(numero,com)=>{
+               const i=ativos.find(x=>x.numero===numero);if(!i)return null;
+               const possuiST=(i.st??0)>0, ligado=temST(i), k=com?"com":"sem";
+               const campo=<div className="ev-cost-field"><NumericInput decimalSeparator="." type="number" min="0" step="0.0001" aria-label={`${com?"Custo com ST":"Custo sem ST"} item ${i.numero}`} value={custos[i.numero]?.[k]??custoOriginal(i,com)?.toFixed(4)??""} onChange={e=>setCustos(old=>({...old,[i.numero]:{...old[i.numero],[k]:e.target.value}}))}/>{custos[i.numero]?.[k]!==undefined&&<button type="button" title="Restaurar custo XML" onClick={()=>setCustos(old=>{const next={...old[i.numero]};delete next[k];return {...old,[i.numero]:next};})}>↶</button>}</div>;
+               return <div style={{display:"flex",flexDirection:"column",gap:4,width:"100%",minWidth:0}}>
+                 {com&&!ligado?<div style={{height:34,display:"flex",alignItems:"center",justifyContent:"center",color:"#64748b"}}>—</div>:campo}
+                 <div style={{height:22,display:"flex",alignItems:"center",justifyContent:"center"}}>{com&&possuiST&&<button type="button" role="switch" aria-checked={ligado} aria-label={`Considerar ST no item ${i.numero}`} title="Considerar ST no custo gerencial" onClick={()=>setCustos(old=>({...old,[numero]:{...old[numero],ignorarST:ligado}}))} style={{display:"inline-flex",alignItems:"center",gap:4,border:0,background:"transparent",padding:0,cursor:"pointer",fontSize:10,color:"#475569",whiteSpace:"nowrap"}}><span style={{display:"inline-block",position:"relative",width:30,height:18,borderRadius:12,background:ligado?"#16834b":"#a0a6af",flexShrink:0}}><span style={{position:"absolute",top:3,left:ligado?15:3,width:12,height:12,borderRadius:"50%",background:"white"}}/></span>Considerar ST</button>}</div>
+               </div>;
+             }}
               fatores={fatores} onFatorChange={(numero,valor)=>{setFatores(old=>({...old,[numero]:valor}));setCustos(old=>{const next={...old};delete next[numero];return next;});}}/>
            }
            {etapa===2&&<section className="ev-price-stage">
-             <h3>Conferir preços de venda</h3><div><strong>Contas a pagar</strong>{nota.duplicatas?.length?<table><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor</th></tr></thead><tbody>{nota.duplicatas.map((d,i)=><tr key={i}><td>{d.parcela}</td><td>{d.vencimento}</td><td>{reais(String(d.valor))}</td></tr>)}</tbody></table>:<p>XML sem duplicatas informadas. Nenhuma conta será criada automaticamente.</p>}</div>
+             <h3>Conferir preços de venda</h3>
              <p>Confira a conversão das embalagens antes de finalizar. O estoque será movimentado em unidades de venda.</p>
              <div style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",marginBottom:10}}>
                <label>Produtos: <select value={filtroPmc} onChange={e=>setFiltroPmc(e.target.value)}><option value="todos">Todos</option><option value="com">Com PMC</option><option value="sem">Sem PMC</option></select></label>
@@ -354,26 +379,27 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
              <div className="ev-price-scroll"><table><thead><tr><th>Produto</th><th>Qtd. XML</th><th>Apresentação</th><th>Entrada (UN)</th><th>Custo/UN</th><th>Custo com ST/UN</th><th>Venda anterior</th><th>PMC/UN</th><th>Usar PMC</th><th>Venda/UN *</th></tr></thead><tbody>
                {ativos.filter(i=>filtroPmc==="todos"||(filtroPmc==="com") === (pmcUnitario(i,Number(fatores[i.numero]??"1"))!==null)).map(i=>{const fator=Number(fatores[i.numero]??"1");const pmc=pmcUnitario(i,fator);return <tr key={i.numero}><td>{i.descricao}<small style={{display:"block",color:"#64748b"}}>XML: {i.unidade||"UN"} · Custo embalagem: {reais(i.valorUnitario)}</small></td><td>{i.quantidade} {i.unidade}</td><td><strong>{fator===1?(i.unidade||"UN"):`CX${fator}`}</strong><small style={{display:"block",color:"#64748b"}}>Definida na etapa 1</small></td><td>{Number.isSafeInteger(fator)&&fator>0?(Number(i.quantidade)*fator).toLocaleString("pt-BR"):"—"}</td><td>{reais(String(custoFinal(i,false)??""))}</td><td>{temST(i)?reais(String(custoFinal(i,true)??"")):"—"}</td><td>{reais(String(precos[i.numero]?.anterior??0))}</td><td>{pmc===null?"—":reais(String(pmc))}{pmc!==null&&fator>1&&<small style={{display:"block"}}>XML: {reais(i.pmc??"")}</small>}{pmc!==null&&pmc<Number(i.valorUnitario)/fator&&<small style={{display:"block",color:"#b45309"}}>Abaixo do custo XML</small>}</td><td>{pmc!==null?<button type="button" role="switch" aria-label={`Usar PMC ${i.descricao}`} aria-checked={!!pmcAtivo[i.numero]&&Number(precos[i.numero]?.novo)===pmc} className="ev-pmc-toggle" disabled={fator>1&&!fracionamentoConfirmado} onClick={()=>{const ligado=!!pmcAtivo[i.numero]&&Number(precos[i.numero]?.novo)===pmc;setPmcAtivo(old=>({...old,[i.numero]:!ligado}));if(!ligado)setPrecos(old=>{const next={...old};const alvo=old[i.numero];for(const item of ativos){const v=old[item.numero];if(v&&alvo&&v.produto_id===alvo.produto_id&&v.variacao_id===alvo.variacao_id&&Number(fatores[item.numero]??1)===fator)next[item.numero]={...v,novo:pmc.toFixed(2)};}return next;});}}><span/></button>:"—"}</td><td><NumericInput decimalSeparator="." aria-label={`Preço de venda por unidade do item ${i.numero}`} type="number" min="0.01" step="0.01" value={precos[i.numero]?.novo??""} onChange={e=>{setPmcAtivo(old=>({...old,[i.numero]:false}));setPrecos(old=>({...old,[i.numero]:{...old[i.numero],novo:e.target.value}}));}}/></td></tr>})}
              </tbody></table></div>
-             <p className="ev-conversion-hint">Exemplo: selecione CX12 na coluna Un. da etapa 1 para converter cada caixa em 12 unidades. Se o XML já estiver em unidades, mantenha UN. O custo unitário é calculado automaticamente. Preço de venda nesta etapa é por unidade; preço de venda da caixa será configurado na próxima etapa.</p>
+             <p className="ev-conversion-hint">Exemplo: selecione CX12 na coluna Un. da etapa 1 para converter cada caixa em 12 unidades. Se o XML já estiver em unidades, mantenha UN. O custo unitário é calculado automaticamente. Preço de venda nesta etapa é por unidade.</p>
               {!custosValidos&&<p className="ev-xml-error">Confira os custos: valores não negativos e custo com ST igual ou superior ao custo sem ST. Rascunhos sem custos originais devem ser reimportados.</p>}
               {!valoresValidos&&<p className="ev-xml-error">Confira todos os preços: devem ser positivos e não ultrapassar o PMC unitário informado no XML, quando disponível.</p>}
               {!conversoesValidas&&<p className="ev-xml-error">Informe um número inteiro de unidades por embalagem (mínimo 1).</p>}
               {erroPrecos&&<p className="ev-xml-error" role="alert">{erroPrecos}</p>}
            </section>}
+           {etapa===3&&<section className="ev-price-stage ev-finance-stage"><h3>Conferência financeira</h3><p>Confira os boletos antes de registrar a entrada. Nenhuma movimentação foi realizada nesta etapa.</p><section style={{border:"1px solid #cbd5e1",borderRadius:10,padding:12,marginBottom:12}}><strong>Contas a pagar</strong><div className="ev-fin-totais"><div>Valor fiscal<strong>{reais(nota.valorTotal)}</strong></div><div>Total dos boletos<strong>{reais(String(totalCentavos/100))}</strong></div><div>Diferença (informativa)<strong>{reais(String(diferenca/100))}</strong></div></div><table><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor (R$)</th><th>Ação</th></tr></thead><tbody>{parcelas.map((d,i)=><tr key={i}><td><input aria-label="Parcela" value={d.parcela} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,parcela:e.target.value}:x))}/></td><td><input aria-label="Vencimento" aria-invalid={!dataParcelaValida(d.vencimento)} type="date" value={d.vencimento} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,vencimento:e.target.value}:x))}/></td><td><input aria-label="Valor da parcela" type="number" min="0.01" step="0.01" value={d.valor||""} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,valor:Number(e.target.value)}:x))}/></td><td><button type="button" onClick={()=>alterarParcelas(parcelas.filter((_,j)=>j!==i))}>Excluir</button></td></tr>)}</tbody></table><button type="button" onClick={()=>{let n=1;while(parcelas.some(d=>d.parcela===String(n).padStart(3,"0")))n++;alterarParcelas([...parcelas,{parcela:String(n).padStart(3,"0"),vencimento:"",valor:0}]);}}>+ Adicionar parcela</button>{diferenca!==0&&parcelas.length>0&&<label style={{display:"block",marginTop:10}}>Observação financeira (opcional)<input style={{width:"100%"}} value={motivoFinanceiro} onChange={e=>{setFinanceiroConfirmado(false);setMotivoFinanceiro(e.target.value);}}/></label>}{!financeiroValido&&<p className="ev-xml-error">Confira as parcelas: números únicos, valores positivos e datas válidas. {parcelas.filter(d=>!dataParcelaValida(d.vencimento)).map(d=>`Vencimento inválido na parcela ${d.parcela}.`).join(" ")}</p>}</section><label style={{display:"flex",alignItems:"center",gap:8}}><input type="checkbox" style={{width:18,height:18}} checked={financeiroConfirmado} onChange={e=>setFinanceiroConfirmado(e.target.checked)}/>{parcelas.length?"Confirmo os valores e vencimentos das parcelas":"Confirmo que não há parcelas a lançar no Contas a Pagar"}</label></section>}
            <p className="ev-xml-key"><strong>Chave de acesso:</strong> {nota.chave||"Não identificada"}</p>
         </>}
       </div>
       <footer className="ev-xml-footer">
         <div className="ev-xml-footer-info">{etapa===1&&<div style={{display:"flex",gap:14,flexWrap:"wrap",fontSize:12}}><span style={{color:"#15803d"}}>✓ EAN igual</span><span style={{color:"#b91c1c"}}>× EAN divergente</span><span style={{color:"#a16207"}}>⚠ EAN não verificável</span></div>}
-          <strong>{finalizado ? "Entrada finalizada" : etapa===2 ? "Etapa 2 — preços de venda" : itensProntos && statusFornecedor === "existente" ? "Todos os itens vinculados" : "Etapa 1 — vincule todos os produtos"}</strong>
-          <small>{finalizado ? resultado : etapa===1?"Salve os vínculos e continue para os preços. O estoque ainda não será alterado.":"Confira os preços e finalize para atualizar o estoque."}</small>
+          <strong>{finalizado ? "Entrada finalizada" : etapa===3 ? "Etapa 3 — conferência financeira" : etapa===2 ? "Etapa 2 — preços de venda" : itensProntos && statusFornecedor === "existente" ? "Todos os itens vinculados" : "Etapa 1 — vincule todos os produtos"}</strong>
+          <small>{finalizado ? resultado : etapa===1?"Salve os vínculos e continue para os preços. O estoque ainda não será alterado.":etapa===2?"Confira os preços e continue para os boletos.":"Confirme o financeiro para registrar a entrada."}</small>
         </div>
-        <div className="ev-xml-footer-buttons">
-          {etapa===2&&!finalizado&&<button type="button" className="ev-xml-close" onClick={()=>setEtapa(1)} disabled={finalizando}>Voltar</button>}
+        <div className="ev-xml-footer-buttons">{nota&&!custosValidos&&<small style={{color:"#b91c1c"}}>Confira os custos: ajuste o custo com ST ou desative Considerar ST.</small>}
+          {etapa!==1&&!finalizado&&<button type="button" className="ev-xml-close" onClick={()=>setEtapa(etapa===3?2:1)} disabled={finalizando}>Voltar</button>}
           <button type="button" id="ev-xml-finalizar" className="ev-xml-save"
-            disabled={!nota || !empresaId || statusFornecedor !== "existente" || !fornecedorId || !ativos.length || !itensProntos || finalizando || finalizado || carregandoPrecos || !custosValidos || !conversoesValidas || (etapa===2&&!valoresValidos) || nota.modelo !== "55" || !/^[0-9]{44}$/.test(nota.chave) || checandoDuplicidade || !duplicidadeVerificada || Boolean(notaDuplicada) || Boolean(erroConsultaNota)}
-            onClick={() => etapa===1?void continuarPrecos():void finalizarEntrada()}>
-            {finalizando ? "Finalizando..." : finalizado ? "Entrada registrada" : carregandoPrecos?"Carregando preços...":etapa===1?"Salvar e continuar (F12)":"Finalizar entrada (F12)"}
+            disabled={!nota || !empresaId || statusFornecedor !== "existente" || !fornecedorId || !ativos.length || !itensProntos || finalizando || finalizado || carregandoPrecos || !custosValidos || !conversoesValidas || (etapa!==1&&!valoresValidos) || (etapa===3&&(!financeiroValido||!financeiroConfirmado)) || nota.modelo !== "55" || !/^[0-9]{44}$/.test(nota.chave) || checandoDuplicidade || !duplicidadeVerificada || Boolean(notaDuplicada) || Boolean(erroConsultaNota)}
+            onClick={() => etapa===1?void continuarPrecos():etapa===2?setEtapa(3):void finalizarEntrada()}>
+            {finalizando ? "Finalizando..." : finalizado ? "Entrada registrada" : carregandoPrecos?"Carregando preços...":etapa!==3?"Salvar e continuar (F12)":"Finalizar entrada (F12)"}
           </button>
         </div>
       </footer>
@@ -391,17 +417,31 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
       .ev-xml-overlay :is(.ev-link-table,.ev-price-scroll table) th { position:sticky!important; top:0!important; z-index:2; }
       .ev-xml-overlay .ev-xml-footer { background:#fff!important; }
       .ev-xml-overlay .ev-xml-content {padding-top:0!important;}
-      .ev-xml-overlay .ev-price-scroll table {table-layout:fixed!important;width:100%!important;}
+      .ev-xml-overlay .ev-price-scroll table {table-layout:fixed!important;width:100%!important;min-width:0!important;}
       .ev-xml-overlay .ev-price-scroll th {width:auto!important;}
       .ev-xml-overlay .ev-price-scroll th:first-child {width:24%!important;}
       .ev-xml-overlay .ev-price-scroll th:last-child {width:13%!important;}
-      .ev-xml-overlay .ev-price-scroll :is(th,td) {text-align:center!important;vertical-align:middle!important;overflow-wrap:anywhere;}
+      .ev-xml-overlay .ev-price-scroll :is(th,td) {text-align:center!important;vertical-align:middle!important;overflow-wrap:anywhere;padding:8px 6px!important;box-sizing:border-box;}
       .ev-xml-overlay .ev-price-scroll :is(th,td):first-child {text-align:left!important;}
-      .ev-xml-overlay .ev-price-scroll :is(th,td):is(:nth-child(5),:nth-child(6),:nth-child(7),:nth-child(9)) {text-align:right!important;}
-      .ev-xml-overlay .ev-price-scroll input {width:100%!important;min-width:0!important;box-sizing:border-box!important;}
+      .ev-xml-overlay .ev-price-scroll :is(th,td):is(:nth-child(5),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(10)) {text-align:right!important;font-variant-numeric:tabular-nums;}
+      .ev-xml-overlay .ev-price-scroll :is(th,td):nth-child(9) {text-align:center!important;}
+      .ev-xml-overlay .ev-price-scroll td:last-child input {display:block!important;width:100%!important;min-width:0!important;height:36px!important;box-sizing:border-box!important;padding:6px 10px!important;border:1px solid #aebed0!important;border-radius:7px!important;background:#fff!important;color:#10234b!important;text-align:right!important;font:inherit!important;font-variant-numeric:tabular-nums;}
+      .ev-xml-overlay .ev-price-scroll td:last-child input:focus {outline:2px solid #86b6fa!important;outline-offset:0;}
       .ev-pmc-toggle {display:inline-flex!important;align-items:center!important;width:42px!important;height:24px!important;padding:3px!important;border:0!important;border-radius:20px!important;background:#94a3b8!important;cursor:pointer;}
       .ev-pmc-toggle[aria-checked=true] {background:#087b42!important;justify-content:flex-end!important;}
       .ev-pmc-toggle span {width:18px;height:18px;background:white;border-radius:50%;}
+      .ev-finance-stage{max-width:1000px;margin:12px auto!important;padding:16px!important;box-sizing:border-box}
+      .ev-fin-totais{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0;color:#52647e;font-size:13px}
+      .ev-fin-totais>div{padding:12px;background:#f1f5fa;border:1px solid #dce5f0;border-radius:8px}
+      .ev-fin-totais strong{display:block;font-size:20px;color:#102653;margin-top:4px}
+      .ev-finance-stage table{width:100%;table-layout:fixed;border-collapse:collapse;margin:8px 0}
+      .ev-finance-stage th{background:#edf3fb;color:#102653;padding:8px;text-align:center}
+      .ev-finance-stage td{padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:center}
+      .ev-finance-stage th:first-child{width:20%}.ev-finance-stage th:last-child{width:20%}
+      .ev-finance-stage input:not([type=checkbox]){width:100%!important;min-width:0;box-sizing:border-box;border:1px solid #b9c9dc!important;border-radius:7px;padding:8px!important;background:white!important;color:#102653;height:36px;font:inherit}
+      .ev-finance-stage input[type=number]{text-align:right}.ev-finance-stage input[aria-invalid=true]{border-color:#b91c1c!important}
+      .ev-finance-stage button{border:1px solid #cbd8e8;border-radius:7px;padding:8px 12px;background:#edf3fb;color:#102653;cursor:pointer;font:inherit}
+      .ev-finance-stage td button{color:#a52323;background:#fff1f1;border-color:#f0caca}
       .ev-pmc-toggle:disabled {opacity:.5;cursor:not-allowed;}
 
     `}</style>

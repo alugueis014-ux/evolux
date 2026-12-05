@@ -21,7 +21,7 @@ function ConferenciaEan({item,destino}:{item:Item;destino?:Destino}){
 }
 const diverge=(i:Item,d:Destino,ds:Destino[])=>eanValido(i.ean)&&((eanValido(d.ean)&&norm(i.ean)!==norm(d.ean))||ds.some(x=>x.id!==d.id&&norm(x.ean)===norm(i.ean)));
 
-export default function VincularItensXml({empresaId,fornecedorId,itens,itensConsulta,onStatusChange,fatores,onFatorChange,onIgnorar,renderCustos,onCadastrar}:{empresaId:string;fornecedorId:string;itens:Item[];itensConsulta?:Item[];onStatusChange?:(ready:boolean)=>void;fatores:Record<string,string>;onFatorChange:(numero:string,valor:string)=>void;onIgnorar?:(numero:string)=>void;onCadastrar?:(numero:string)=>void;renderCustos?:(numero:string,com:boolean)=>React.ReactNode}){
+export default function VincularItensXml({empresaId,fornecedorId,itens,itensConsulta,onStatusChange,fatores,onFatorChange,onIgnorar,renderCustos,controleST,onCadastrar,revisao=0}:{empresaId:string;fornecedorId:string;revisao?:number;itens:Item[];itensConsulta?:Item[];onStatusChange?:(ready:boolean)=>void;fatores:Record<string,string>;onFatorChange:(numero:string,valor:string)=>void;onIgnorar?:(numero:string)=>void;onCadastrar?:(numero:string)=>void;controleST?:React.ReactNode;renderCustos?:(numero:string,com:boolean)=>React.ReactNode}){
  const itensBase=itensConsulta??itens;
  const [destinos,setDestinos]=useState<Destino[]>([]);
  const [escolhas,setEscolhas]=useState<Record<string,Escolha>>({});
@@ -61,7 +61,7 @@ export default function VincularItensXml({empresaId,fornecedorId,itens,itensCons
  useEffect(()=>{
   let ativo=true;
   async function carregar(){
-   setCarregando(true);setErro("");setEscolhas({});setDestinos([]);setVinculos([]);
+   if(revisao===0){setCarregando(true);setEscolhas({});setDestinos([]);setVinculos([]);}setErro("");
    try{
     if(!db)throw Error("Supabase não configurado.");
     const codigos=[...new Set(itensBase.map(i=>i.codigo))];
@@ -79,7 +79,7 @@ export default function VincularItensXml({empresaId,fornecedorId,itens,itensCons
    }catch(e){if(ativo)setErro(e instanceof Error?e.message:"Falha na consulta");}finally{if(ativo)setCarregando(false);}
   }
   void carregar();return()=>{ativo=false;};
- },[empresaId,fornecedorId,itensBase]);
+ },[empresaId,fornecedorId,itensBase,revisao]);
  useEffect(()=>{let ativo=true;setResultados([]);setBuscando(false);if(!mostrarEdicao||!busca.trim())return;setBuscando(true);const timer=setTimeout(()=>{void consultar(busca).then(r=>{if(ativo){setResultados(r);setDestinos(old=>[...new Map([...old,...r].map(d=>[d.id,d])).values()]);}}).catch(e=>{if(ativo)setErro(String(e));}).finally(()=>{if(ativo)setBuscando(false);});},300);return()=>{ativo=false;clearTimeout(timer);};},[busca,mostrarEdicao,empresaId]);
   function abrirNovo(item:Item){
    if(onCadastrar){setMostrarEdicao(null);setNovoItem(null);onCadastrar(item.numero);return;}
@@ -136,7 +136,7 @@ export default function VincularItensXml({empresaId,fornecedorId,itens,itensCons
  return <section className="ev-link-section">
   <div className="ev-link-heading" style={{background:"transparent",color:"#10234b"}}><strong>Conferência dos produtos</strong><span className={prontos===itens.length?"ev-count-ok":"ev-count-pending"}>{prontos} de {itens.length} produtos vinculados</span></div>
   <div className="ev-summary">{[["todos","Itens",itens.length],["ok","Vinculados",prontos],["pendente","Pendentes",itens.length-prontos]].map(([k,l,n])=><button type="button" key={k} className={filtro===k?"active":""} disabled={!!salvando||criando} onClick={()=>{setFiltro(String(k));setMostrarEdicao(null);setNovoItem(null);}}>{l} <strong>{n}</strong></button>)}</div>
-  {carregando?<p>Consultando produtos e vínculos...</p>:<div className="ev-link-table-wrap"><table className={`ev-link-table ev-nfe-grid ${renderCustos?"ev-nfe-grid-st":""}`}><colgroup>{(renderCustos?[3,11,16,13,4,6,4,8,8,6,6,15]:[3,12,20,16,4,6,4,9,6,6,14]).map((w,i)=><col key={i} style={{width:`${w}%`}}/>)}</colgroup><thead><tr><th>Item</th><th>Cód. forn.</th><th>Descrição XML</th><th>Descrição no sistema</th><th style={{width:60,textAlign:"center"}}>EAN</th><th>Un.</th><th>Qtd.</th><th style={{textAlign:"right"}}>Custo (UN)</th>{renderCustos&&<th style={{textAlign:"right"}}>Custo com ST (UN)</th>}<th>Total</th><th>Vínculo</th><th>Ação</th></tr></thead><tbody>
+  {carregando?<p>Consultando produtos e vínculos...</p>:<div className="ev-link-table-wrap"><table className={`ev-link-table ev-nfe-grid ${renderCustos?"ev-nfe-grid-st":""}`}><colgroup>{(renderCustos?[3,10,15,12,4,6,4,8,10,6,6,16]:[3,12,20,16,4,6,4,9,6,6,14]).map((w,i)=><col key={i} style={{width:`${w}%`}}/>)}</colgroup><thead><tr><th>Item</th><th>Cód. forn.</th><th>Descrição XML</th><th>Descrição no sistema</th><th style={{width:60,textAlign:"center"}}>EAN</th><th>Un.</th><th>Qtd.</th><th style={{textAlign:"right"}}>Custo (UN)</th>{renderCustos&&<th className="ev-st-header"><span>Custo com ST (UN)</span>{controleST}</th>}<th>Total</th><th>Vínculo</th><th>Ação</th></tr></thead><tbody>
    {filtrados.map(item=>{
     const esc=escolhas[item.numero];
     const registrado=registradoItem(item);
@@ -210,6 +210,10 @@ export default function VincularItensXml({empresaId,fornecedorId,itens,itensCons
 .ev-link-section .ev-nfe-grid td.ev-num .ev-cost-field input:focus { outline: 2px solid #2563eb; outline-offset: 0; }
 .ev-link-section .ev-nfe-grid th:nth-child(8),
 .ev-link-section .ev-nfe-grid-st th:nth-child(9) { padding-right: 13px !important; text-align: right !important; }
+.ev-link-section .ev-nfe-grid-st th.ev-st-header {text-align:center!important;padding:6px 3px!important;white-space:nowrap!important;}
+.ev-st-header > span {display:block;white-space:nowrap;font-size:11px;}
+.ev-st-header button {display:inline-flex;align-items:center;justify-content:center;gap:4px;margin-top:5px;padding:2px 0;border:0;background:transparent;color:#334155;font-size:10px;white-space:nowrap;cursor:pointer;}
+.ev-st-header button:disabled {opacity:.5;cursor:not-allowed;}
 `}</style>
  </section>;
 }
