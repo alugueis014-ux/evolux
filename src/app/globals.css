@@ -217,3 +217,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .ev-price-scroll th,.ev-price-scroll td,.ev-ne-table th,.ev-ne-table td,.ev-history-list th,.ev-history-list td{vertical-align:middle;padding:8px 6px;overflow-wrap:anywhere}
 .ev-price-scroll th:nth-child(n+4),.ev-price-scroll td:nth-child(n+4),.ev-ne-detail th:nth-child(n+4),.ev-ne-detail td:nth-child(n+4){text-align:right}
 .ev-history-summary{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+
+.ev-produto-identificado{min-width:0;padding:5px 8px;background:#eef4fc;color:#123c78;border:1px solid #b8cbe3;line-height:1.2;overflow-wrap:anywhere}.ev-produto-identificado strong{font-size:14px}.ev-produto-identificado small{font-size:11px;color:#475569}

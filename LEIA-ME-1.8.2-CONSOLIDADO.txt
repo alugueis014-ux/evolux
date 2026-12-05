@@ -1,0 +1,6 @@
+EVOLUX 1.8.2 — consolidação parcial para homologação
+Base: projeto 1.8.1 e patches posteriores na ordem de entrega.
+Novidades: reutilização da janela padrão Novo Produto na NF-e, vínculo atômico via RPC, consulta dos itens ignorados no detalhe da NF-e, nomes de SQL corrigidos.
+Execute apenas o novo SQL Compras - Cadastro compartilhado NF-e.sql em banco de testes após backup. Os SQLs anteriores são mantidos para referência; não reexecute indiscriminadamente.
+Preserve .env.local e .git locais. npm run dev; npm run build. Não publicar antes dos testes.
+Pendências: edição integral NF-e, crediário débito/crédito, histórico completo, regularização boletos antigos, revisão RLS/permissões, receitas na conferência, rascunhos remotos, validação tributária XML e exibição condicional ST fora da importação. Grade e validade no cadastro novo seguem as limitações do cadastro padrão (após salvar). Venda inicial 0, definida na etapa 2. Não houve teste funcional, build ou execução SQL neste ambiente.

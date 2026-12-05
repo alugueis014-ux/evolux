@@ -1,0 +1,5 @@
+EVOLUX 1.8.2 — pacote parcial para homologação
+Aplicar sobre 1.8.1. Fazer backup. SQL Financeiro - Receitas.sql antes de iniciar.
+Receitas: administrador, fora do turno, registro/cancelamento auditado, valores a conciliar separados, integração mensal no Livro de Caixa. Não integra conferência cega nem saldo físico; não usar para dinheiro já contado no turno. Sem edição (cancelar e relançar).
+Consulta de vendas: botão e modal exclusivos do administrador; nova API valida sessão individual. Acesso direto via Supabase e demais rotas ainda precisam de auditoria de RLS; não considerar isolamento completo.
+Pendentes: edição NF-e, crediário débito/crédito, histórico completo, cadastro compartilhado, regularização notas antigas, integração receitas no turno e backup, testes de integração e build. Não publicar antes de validar.

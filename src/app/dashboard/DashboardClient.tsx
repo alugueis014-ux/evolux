@@ -17,6 +17,7 @@ const RelatorioVendas = dynamic(() => import("./RelatorioVendas"));
 import RecuperacoesPainel from "./RecuperacoesPainel";
 const Bancos = dynamic(() => import("./Bancos"));
 const Crediario = dynamic(() => import("./Crediario"));
+const Receitas = dynamic(() => import("./Receitas"));
 const Boletos = dynamic(() => import("./Boletos"));
 const HistoricoAcessos = dynamic(() => import("./HistoricoAcessos"));
 const FinanceiroModal = dynamic(() => import("./FinanceiroModal"));
@@ -142,6 +143,7 @@ export default function Dashboard() {
   const [kpis,setKpis]=useState<{vendas:number;recebimentos:number|null;estoque:number;produtos:number;pendentes:number|null;vencidos:number|null;alertas:number|null;recentes:{id:string;numero:number;total:number;criada_em:string}[]}|null>(null);
   const [erroKpis,setErroKpis]=useState("");
   const [crediarioAberto,setCrediarioAberto]=useState(false);
+  const [receitasAberto,setReceitasAberto]=useState(false);
   const [boletosAberto,setBoletosAberto]=useState("");
   const [bancosAberto,setBancosAberto]=useState(false);
   const [backupAberto,setBackupAberto]=useState(false);
@@ -189,6 +191,7 @@ export default function Dashboard() {
   const [salvandoProduto, setSalvandoProduto] = useState(false);
   const [formErro, setFormErro] = useState("");
   const [vencimento,setVencimento]=useState("");
+  const [origemXml,setOrigemXml]=useState<{fornecedorId:string;codigo:string;onSaved:()=>void}|null>(null);
   const [formProduto, setFormProduto] = useState<ProdutoForm>({ ...formInicial });
   const [selecionado, setSelecionado] = useState<Produto | null>(null);
   const [movimentos, setMovimentos] = useState<Movimento[]>([]);
@@ -394,17 +397,17 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    if (!produtosAberto) return;
+    if (!produtosAberto && !origemXml) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (cadastroAberto && !salvandoProduto) setCadastroAberto(false);
+        if (cadastroAberto && !salvandoProduto) {setCadastroAberto(false);setOrigemXml(null);}
         else if (historicoAberto) setHistoricoAberto(false);
         else if (!cadastroAberto && !historicoAberto) setProdutosAberto(false);
       }
-      if (event.key === "F2" && !cadastroAberto && !historicoAberto && empresaId) {
+      if (event.key === "F2" && produtosAberto && !cadastroAberto && !historicoAberto && empresaId) {
         event.preventDefault(); abrirNovo();
       }
-      if (event.key === "F4" && !cadastroAberto && !historicoAberto && selecionado && !apagando) {
+      if (event.key === "F4" && produtosAberto && !cadastroAberto && !historicoAberto && selecionado && !apagando) {
         event.preventDefault(); abrirEdicao();
       }
       if (event.key === "Delete" && !cadastroAberto && !historicoAberto && selecionado && !apagando) {
@@ -418,9 +421,10 @@ export default function Dashboard() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [produtosAberto, cadastroAberto, historicoAberto, empresaId, salvandoProduto, selecionado, apagando, abaProduto]);
+  }, [produtosAberto, cadastroAberto, historicoAberto, empresaId, salvandoProduto, selecionado, apagando, abaProduto, origemXml]);
 
   function abrirNovo() {
+    setOrigemXml(null);
     setVencimento(""); setAbaProduto("dados"); setEditandoId(null); setFormProduto({ ...formInicial }); setFormErro(""); setCadastroAberto(true);
   }
 
@@ -529,6 +533,12 @@ export default function Dashboard() {
     setFormErro("");
     const campos = { descricao, codigo_barras: formProduto.codigo_barras.trim() || null,
       unidade: formProduto.unidade, preco_venda: venda, ativo: formProduto.ativo };
+    if(origemXml){
+      const {error}=await supabase.rpc("evolux_criar_produto_xml_vinculado_v182",{p_empresa_id:empresaId,p_fornecedor_id:origemXml.fornecedorId,p_codigo_fornecedor:origemXml.codigo,p_descricao:descricao,p_codigo_barras:campos.codigo_barras,p_unidade:campos.unidade,p_preco_custo:custo,p_preco_venda:venda,p_preco_custo_st:custoSt,p_ativo:campos.ativo});
+      setSalvandoProduto(false);
+      if(error){setFormErro(error.message);return;}
+      origemXml.onSaved();setOrigemXml(null);setCadastroAberto(false);return;
+    }
     const { error } = editandoId
       ? await supabase.from("produtos").update(campos).eq("empresa_id", empresaId).eq("id", editandoId)
       : await supabase.from("produtos").insert({ ...campos, empresa_id: empresaId,
@@ -631,8 +641,16 @@ export default function Dashboard() {
           </>}
         </div>}
       </div>)}
-      <div className="ev-cadastros-anchor"><button onClick={()=>{setMenuSuperior(null);setRelatorioAberto("estoque");void atualizarEstoque();}}>Estoque</button></div>
-      <div className="ev-cadastros-anchor"><button type="button" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("vendas-rapido");}}>Relatório de Vendas</button></div>
+      <div className="ev-cadastros-anchor">
+        <button type="button" className={menuSuperior==="Estoque"?"active":""} aria-expanded={menuSuperior==="Estoque"} aria-haspopup="menu" onClick={()=>setMenuSuperior(v=>v==="Estoque"?null:"Estoque")}>Estoque ▾</button>
+        {menuSuperior==="Estoque"&&<div className="ev-cadastros-menu" role="menu" aria-label="Estoque">
+          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("reposicao");void atualizarEstoque();}}>Reposição de mercadorias</button>
+          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("validade");void atualizarEstoque();}}>Controle de validade</button>
+          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("gerencial:negativo");}}>Relatórios de estoque</button>
+          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("");abrirJanela("produtos");}}>Consulta de estoque</button>
+        </div>}
+      </div>
+      <div className="ev-cadastros-anchor" style={{marginLeft:"auto",padding:"6px 16px",display:"flex",alignItems:"center"}}><button type="button" style={{display:"inline-flex",alignItems:"center",justifyContent:"center",gap:8,background:"#102653",color:"#fff",border:"1px solid #102653",borderRadius:8,padding:"10px 16px",height:"auto",minHeight:38,cursor:"pointer",whiteSpace:"nowrap",fontWeight:600}} onClick={()=>{setMenuSuperior(null);setRelatorioAberto("vendas-rapido");}}><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 17v-3m4 3v-6m4 6v-4"/></svg>Relatório de Vendas</button></div>
     </nav>
     <div className="ev-toolbar" role="navigation" aria-label="Acesso rápido">
       <div className="ev-toolbar-scroll">
@@ -652,21 +670,16 @@ export default function Dashboard() {
             ["wallet","green","Recebimentos (mês)",kpis?.recebimentos!=null?moeda(kpis.recebimentos):null,"Abrir Livro de Caixa — fechamentos aprovados",()=>abrirJanela("livro")],
             ["box","blue","Produtos cadastrados",kpis?.produtos.toLocaleString("pt-BR"),"Produtos ativos",()=>abrirJanela("produtos")],
             ["layers","amber","Unidades em estoque",kpis?.estoque.toLocaleString("pt-BR",{maximumFractionDigits:3}),"Consultar estoque",()=>abrirJanela("produtos")],
+            ["wallet","green","Receitas",null,"Registrar outras receitas",()=>setReceitasAberto(true)],
             ["file","purple","Contas a pagar",kpis?.pendentes!=null?moeda(kpis.pendentes):null,"Contas a pagar",()=>setBoletosAberto("todos")],
-            ["box","blue","Gestão de Estoque",`${estoqueErro?"—":baixo??"—"} / ${estoqueErro?"—":validadeAlertas??"—"}`,"Reposição / alertas de validade",()=>setRelatorioAberto("estoque")],
+            ["box","blue","Gestão de Estoque",`${estoqueErro?"—":baixo??"—"} / ${estoqueErro?"—":validadeAlertas??"—"}`,"Reposição / alertas de validade",()=>{setRelatorioAberto("");setMenuSuperior("Estoque");}],
             ["bell","amber","Contas vencidas",kpis?.vencidos!=null?moeda(kpis.vencidos):null,"Alertas de vencimento",()=>setBoletosAberto("alertas")]
           ] as [IconName,string,string,string|number|null|undefined,string,()=>void][]).map(([icone,cor,titulo,valor,descricao,acao])=><button type="button" className="ev-kpi-action" key={titulo} onClick={acao}><span className={`ev-kpi-icon ${cor}`}><Icon name={icone}/></span><div><span>{titulo}</span><strong>{valor??"—"}</strong><small>{descricao} →</small></div></button>)}
         </div>
         <div className="ev-bottom-grid"><article className="ev-card"><h2><Icon name="layers" size={22}/> Vendas recentes</h2><div className="ev-table"><div className="ev-table-head"><span>Data</span><span>Descrição</span><span>Valor</span></div>{kpis?.recentes.length?kpis.recentes.map(v=><div className="ev-recent-row" key={v.id}><span>{new Date(v.criada_em).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"})}</span><span>Venda nº {v.numero}</span><span>{moeda(v.total)}</span></div>):<div className="ev-empty">{kpis?"Nenhuma venda concluída.":"Aguardando consulta."}</div>}</div></article><article className="ev-card"><h2><Icon name="bell" size={22}/> Avisos e pendências</h2><div className="ev-alert-body ev-alert-real">{pendente&&<Link href="/completar-cadastro">Completar cadastro da empresa →</Link>}<button type="button" onClick={()=>setBoletosAberto("alertas")}>{kpis?.alertas==null?"Consultar alertas de vencimento":`${kpis.alertas} boleto(s) vencidos ou a vencer em até 3 dias`} →</button><button type="button" onClick={()=>abrirJanela("caixa")}>Consultar conferências de caixa →</button>{empresaId&&<RecuperacoesPainel empresaId={empresaId}/>}</div></article></div>
       </>}
     </section>
-    {relatorioAberto==="estoque"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" role="dialog" aria-modal="true" aria-label="Gestão de Estoque" style={{width:"min(760px,95vw)",background:"white",borderRadius:14,overflow:"hidden"}}><div className="ev-product-heading"><h2>Gestão de Estoque</h2><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div><div style={{padding:20,display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:14}}>{([
-      ["cart","#D99012","Reposição de mercadorias",estoqueErro?null:baixo,"Produtos com estoque de 2 unidades ou menos",()=>setRelatorioAberto("reposicao")],
-      ["bell","#D32232","Controle de validade",estoqueErro?null:validadeAlertas,"Lotes cadastrados com alerta",()=>setRelatorioAberto("validade")],
-      ["box","#0866D9","Relatórios de estoque",null,"Indicadores e reposição",()=>setRelatorioAberto("gerencial:negativo")],
-      ["box","#0866D9","Consulta de estoque",null,"Consultar produtos cadastrados",()=>{setRelatorioAberto("");abrirJanela("produtos");}]
-    ] as [IconName,string,string,number|null,string,()=>void][]).map(([icone,cor,titulo,valor,descricao,acao])=><button key={titulo} type="button" onClick={acao} style={{cursor:"pointer",textAlign:"left",background:"#fff",color:"#10264C",border:"1px solid #dbe4f1",borderRadius:12,padding:18,display:"grid",gap:10}}><span style={{color:cor}}><Icon name={icone} size={32}/></span><strong>{titulo}</strong>{valor!==null&&<strong style={{fontSize:24,color:cor}}>{valor}</strong>}<small>{descricao}</small></button>)}</div></section></div>}
-    {(relatorioAberto==="reposicao"||relatorioAberto==="validade")&&<EstoqueGestao modo={relatorioAberto} voltar={()=>setRelatorioAberto("estoque")} fechar={()=>setRelatorioAberto("")} token={tokenGestao} dados={estoqueDados} erro={estoqueErro} atualizar={()=>void atualizarEstoque()}/>}
+    {(relatorioAberto==="reposicao"||relatorioAberto==="validade")&&<EstoqueGestao modo={relatorioAberto} voltar={()=>{setRelatorioAberto("");setMenuSuperior("Estoque");}} fechar={()=>setRelatorioAberto("")} token={tokenGestao} dados={estoqueDados} erro={estoqueErro} atualizar={()=>void atualizarEstoque()}/>}
     {relatorioAberto.startsWith("gerencial:")&&<RelatoriosGerenciais modoInicial={relatorioAberto.split(":")[1]} token={tokenGestao} fechar={()=>setRelatorioAberto("")}/>}
     {relatorioAberto==="dia"&&<VendasDia fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
     {(relatorioAberto==="vendas"||relatorioAberto==="vendas-rapido")&&<RelatorioVendas rapido={relatorioAberto==="vendas-rapido"} fechar={()=>setRelatorioAberto("")} token={async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;}}/>}
@@ -676,6 +689,7 @@ export default function Dashboard() {
     {vendasLancamento&&<VendasLancamento modo={vendasLancamento} fechar={()=>setVendasLancamento("")} token={tokenGestao} empresaId={empresaId||""}/>}
     {bancosAberto&&<Bancos fechar={()=>setBancosAberto(false)} token={tokenGestao}/>}
     {crediarioAberto&&<Crediario fechar={()=>setCrediarioAberto(false)} token={tokenGestao}/>}
+    {receitasAberto&&<Receitas fechar={()=>setReceitasAberto(false)} token={tokenGestao}/>}
     {boletosAberto&&<Boletos fechar={()=>setBoletosAberto("")} token={tokenGestao} alertas={boletosAberto==="alertas"}/>}
     {backupAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!backupOcupado)setBackupAberto(false)}}><section className="ev-backup-compact" role="dialog" aria-modal="true" aria-labelledby="ev-backup-title" style={{width:"min(740px,100%)",maxHeight:"90vh",overflowY:"auto",background:"#fff",borderRadius:16,boxShadow:"0 22px 65px #05143038",color:"#112c54"}}>
       <header style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"10px 16px",background:"#0b2454",color:"#fff"}}><h2 id="ev-backup-title" style={{margin:0,fontSize:20,fontWeight:600,display:"flex",alignItems:"center",gap:10}}><Icon name="cloud" size={24}/> Backup</h2><button type="button" aria-label="Fechar" disabled={backupOcupado} onClick={()=>setBackupAberto(false)} style={{width:34,height:34,border:"1px solid #ffffff44",borderRadius:8,background:"#ffffff1c",color:"#fff",fontSize:23,cursor:backupOcupado?"not-allowed":"pointer"}}>×</button></header>
@@ -712,15 +726,15 @@ export default function Dashboard() {
         <div className="ev-product-actions"><div className="ev-product-actions-left"><button type="button" onClick={abrirNovo} disabled={!empresaId}>+ Novo (F2)</button><button type="button" onClick={() => abrirEdicao()} disabled={!selecionado || apagando}>Editar (F4)</button><button type="button" onClick={() => void apagarProduto()} disabled={!selecionado || apagando}>{apagando ? "Aguarde..." : "Apagar (Del)"}</button><button type="button" disabled title="Disponível após implementar relatórios">Relatório</button></div><button type="button" className="ev-product-dismiss" onClick={() => setProdutosAberto(false)}>Fechar</button></div>
       </section>
     </div>}
-    {produtosAberto && cadastroAberto && <div className="ev-product-overlay ev-form-overlay">
+    {(produtosAberto || origemXml) && cadastroAberto && <div data-xml-link-dialog={origemXml?"true":undefined} className="ev-product-overlay ev-form-overlay" style={origemXml?{zIndex:10001}:undefined}>
       <section className="ev-form-modal" role="dialog" aria-modal="true" aria-labelledby="ev-form-title">
-        <div className="ev-product-heading"><div><h2 id="ev-form-title"><Icon name="box" size={23}/> {editandoId ? "Editar Produto" : "Novo Produto"}</h2><p>{editandoId ? "Altere os dados comerciais do produto." : "Preencha os dados do produto para cadastrar na empresa."}</p></div><button type="button" className="ev-product-close" onClick={() => setCadastroAberto(false)} aria-label="Cancelar cadastro">×</button></div>
+        <div className="ev-product-heading"><div><h2 id="ev-form-title"><Icon name="box" size={23}/> {editandoId ? "Editar Produto" : "Novo Produto"}</h2><p>{editandoId ? "Altere os dados comerciais do produto." : "Preencha os dados do produto para cadastrar na empresa."}</p></div><button type="button" className="ev-product-close" onClick={() => {setCadastroAberto(false);setOrigemXml(null);}} aria-label="Cancelar cadastro">×</button></div>
         <div className="ev-product-form-tabs"><button type="button" className={abaProduto === "dados" ? "active" : ""} onClick={() => setAbaProduto("dados")}>Dados básicos</button><button type="button" className={abaProduto === "grade" ? "active" : ""} onClick={() => setAbaProduto("grade")}>Grade flexível</button><button type="button" className={abaProduto === "fornecedores" ? "active" : ""} onClick={() => setAbaProduto("fornecedores")}>Fornecedores</button></div>
-        {abaProduto === "fornecedores" ? <div className="ev-form-content">{editandoId ? <ProdutoFornecedores empresaId={empresaId} produtoId={editandoId} /> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois abra a edição para vincular os fornecedores.</div>}</div> : abaProduto === "grade" ? <div className="ev-form-content">{editandoId ? <GradeProduto empresaId={empresaId} produtoId={editandoId} precoPadrao={Number(formProduto.preco_venda) || 0}/> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois selecione-o, pressione F4 e abra a aba Grade flexível para adicionar as variações.</div>}</div> : <form onSubmit={salvarProduto} className="ev-form-content" id="ev-new-product-form" onKeyDownCapture={e => { if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); if (e.target instanceof HTMLInputElement && e.target.name === "codigo_barras") e.currentTarget.querySelector<HTMLInputElement>('input[name="descricao"]')?.focus(); }}>
+        {abaProduto === "fornecedores" ? <div className="ev-form-content">{editandoId ? <ProdutoFornecedores empresaId={empresaId} produtoId={editandoId} /> : <div className="ev-grade-notice">{origemXml ? <>Fornecedor da NF-e vinculado ao salvar. Código: <strong>{origemXml.codigo}</strong></> : <>Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois abra a edição para vincular os fornecedores.</>}</div>}</div> : abaProduto === "grade" ? <div className="ev-form-content">{editandoId ? <GradeProduto empresaId={empresaId} produtoId={editandoId} precoPadrao={Number(formProduto.preco_venda) || 0}/> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois selecione-o, pressione F4 e abra a aba Grade flexível para adicionar as variações.</div>}</div> : <form onSubmit={salvarProduto} className="ev-form-content" id="ev-new-product-form" onKeyDownCapture={e => { if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); if (e.target instanceof HTMLInputElement && e.target.name === "codigo_barras") e.currentTarget.querySelector<HTMLInputElement>('input[name="descricao"]')?.focus(); }}>
           <div className="ev-form-grid">
             <label className="ev-wide">Descrição do produto *<input required maxLength={200} name="descricao" value={formProduto.descricao} onChange={e => setFormProduto(f => ({...f, descricao:e.target.value}))} autoFocus /></label>
             <label>Código de barras (EAN/GTIN)<input maxLength={40} name="codigo_barras" value={formProduto.codigo_barras} onChange={e => setFormProduto(f => ({...f, codigo_barras:e.target.value}))} /></label>
-            <label>Unidade<select value={formProduto.unidade} onChange={e => setFormProduto(f => ({...f, unidade:e.target.value}))}>{["UN","CX","KG","G","LT","ML","PCT","PAR","M","M2"].map(u => <option key={u}>{u}</option>)}</select></label>
+            <label>Unidade<select value={formProduto.unidade} onChange={e => setFormProduto(f => ({...f, unidade:e.target.value}))}>{Array.from(new Set(["UN","CX","KG","G","LT","ML","PCT","PAR","M","M2",formProduto.unidade])).map(u => <option key={u}>{u}</option>)}</select></label>
             <div className="ev-wide" style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:12}}><label>Custo (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_custo} disabled={Boolean(editandoId)} onChange={e => setFormProduto(f => ({...f, preco_custo:e.target.value}))} /></label>
             <label>Custo com ST (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" placeholder="Não informado" disabled={Boolean(editandoId)} value={formProduto.preco_custo_st} onChange={e=>setFormProduto(f=>({...f,preco_custo_st:e.target.value}))}/></label><label>Valor de venda (R$)<NumericInput decimalSeparator="." type="number" min="0" step="0.01" required value={formProduto.preco_venda} onChange={e => setFormProduto(f => ({...f, preco_venda:e.target.value}))} /></label>
             </div><label>Estoque atual {editandoId ? "(editável)" : "(inicial: 0)"}<NumericInput scale={3} decimalSeparator="." type="number" min="0" step="0.001" value={formProduto.estoque_atual} disabled={!editandoId} onChange={e => setFormProduto(f => ({...f, estoque_atual:e.target.value}))} title={editandoId ? "Informe a quantidade real e pressione F12" : "No novo produto o estoque começa em zero"} /></label>
@@ -729,7 +743,7 @@ export default function Dashboard() {
           </div>
           {formErro && <div className="ev-error" role="alert">{formErro}</div>}
         </form>}
-        <div className="ev-product-actions"><span className="ev-form-hint">* Campo obrigatório · Código interno gerado automaticamente</span><div className="ev-product-actions-left"><button type="button" onClick={() => setCadastroAberto(false)} disabled={salvandoProduto}>Cancelar</button>{abaProduto === "dados" && <button type="submit" form="ev-new-product-form" id="ev-save-product-submit" className="ev-save-product" disabled={salvandoProduto}>{salvandoProduto ? "Salvando..." : "Salvar (F12)"}</button>}</div></div>
+        <div className="ev-product-actions"><span className="ev-form-hint">* Campo obrigatório · Código interno gerado automaticamente</span><div className="ev-product-actions-left"><button type="button" onClick={() => {setCadastroAberto(false);setOrigemXml(null);}} disabled={salvandoProduto}>Cancelar</button>{abaProduto === "dados" && <button type="submit" form="ev-new-product-form" id="ev-save-product-submit" className="ev-save-product" disabled={salvandoProduto}>{salvandoProduto ? "Salvando..." : "Salvar (F12)"}</button>}</div></div>
       </section>
     </div>}
     {produtosAberto && historicoAberto && selecionado && <div className="ev-product-overlay ev-form-overlay">
@@ -749,10 +763,10 @@ export default function Dashboard() {
     {despesasAberto && <DespesasModal empresaId={empresaId} onClose={() => setDespesasAberto(false)} />}
     {menuNotasAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setMenuNotasAberto(false)}}><section className="ev-notas-menu" role="dialog" aria-modal="true" aria-label="Notas fiscais"><div className="ev-notas-menu-head"><strong>Notas Fiscais</strong><button type="button" onClick={()=>setMenuNotasAberto(false)} aria-label="Fechar">×</button></div><p>Escolha o que deseja fazer.</p><button type="button" onClick={()=>{abrirJanela("xml")}}>Importar XML de entrada</button><button type="button" onClick={()=>{abrirJanela("entradas")}}>Consultar notas de entrada</button></section></div>}
     {notasEntradaAbertas && <NotasEntradaModal empresaId={empresaId} onClose={()=>setNotasEntradaAbertas(false)} />}
-    {importacaoXmlAberta && <ImportarXmlModal onClose={() => setImportacaoXmlAberta(false)} />}
+    {importacaoXmlAberta && <ImportarXmlModal onCadastrar={(dados,onSaved)=>{setOrigemXml({fornecedorId:dados.fornecedorId,codigo:dados.codigo,onSaved});setEditandoId(null);setAbaProduto("dados");setVencimento("");setFormErro("");setFormProduto({...formInicial,descricao:dados.descricao,codigo_barras:dados.ean,unidade:dados.unidade,preco_custo:dados.custo,preco_custo_st:dados.custoSt});setCadastroAberto(true);}} onClose={() => setImportacaoXmlAberta(false)} />}
     <style jsx global>{`
       /* A janela sempre acima do menu superior; mesmo enquadramento do Cadastro de Clientes. */
-      .ev-dashboard .ev-product-overlay{z-index:2500!important}
+      .ev-dashboard .ev-product-overlay{z-index:2500!important}.ev-dashboard .ev-product-overlay[data-xml-link-dialog]{z-index:10001!important}
       .ev-dashboard .ev-product-overlay.ev-empresa-overlay{z-index:2550!important}
       .ev-dashboard .ev-empresa-window,.ev-dashboard .ev-product-modal,.ev-dashboard .ev-caixa-window{width:min(1100px,calc(100vw - 36px));height:min(700px,calc(100dvh - 40px));max-height:calc(100dvh - 40px);border-radius:16px!important;overflow:hidden!important;box-shadow:0 24px 65px #06152c55!important}
       .ev-dashboard .ev-product-heading{background:#0b2454!important;color:#fff!important;border-radius:16px 16px 0 0!important}

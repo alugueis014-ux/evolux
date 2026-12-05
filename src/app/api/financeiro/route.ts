@@ -39,6 +39,7 @@ export async function GET(req:NextRequest){
  }
  const empresa=await db.from('empresas').select('razao_social,nome_fantasia,documento').eq('id',f.empresaId).single();if(empresa.error)throw empresa.error;
  const despesas=[];for(let o=0;;o+=500){const r=await c.admin.from('evolux_contas_pagar').select('id,descricao,pago_em,valor_pago').eq('empresa_id',f.empresaId).eq('situacao','pago').gte('pago_em',mes+'-01').lt('pago_em',fim.toISOString().slice(0,10)).order('id').range(o,o+499);if(r.error)throw r.error;for(const x of r.data){cent(x.valor_pago);despesas.push(x);}if(r.data.length<500)break;}
- return NextResponse.json({fechamentos,despesas,empresa:empresa.data},{headers});
+ const receitas=[];for(let o=0;;o+=500){const r=await c.admin.from('evolux_receitas').select('id,descricao,data,valor').eq('empresa_id',f.empresaId).eq('natureza','receita').is('cancelado_em',null).gte('data',mes+'-01').lt('data',fim.toISOString().slice(0,10)).order('id').range(o,o+499);if(r.error)throw r.error;receitas.push(...r.data);if(r.data.length<500)break;}
+ return NextResponse.json({fechamentos,despesas,receitas,empresa:empresa.data},{headers});
  }catch(e){console.error('Livro de Caixa',e);return NextResponse.json({error:e instanceof Error?e.message:'Falha na consulta do Livro de Caixa. Confira as permissões.'},{status:500,headers});}
 }

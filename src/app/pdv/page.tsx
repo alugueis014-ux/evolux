@@ -804,13 +804,14 @@ export default function PDV() {
   const historicoNumero = (registro:Record<string,unknown>) => String(historicoCampo(registro,"numero","numero_venda","id")||"—");
   const historicoHorario = (registro:Record<string,unknown>) => {const d=new Date(historicoData(registro));return Number.isNaN(d.getTime())?"—":d.toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"});};
   async function carregarHistorico(){
+    if(perfilFuncionario!=="administrador")return;
     if(!supabase||!empresaId){setHistoricoErro("Empresa não identificada.");return;}
     setHistoricoCarregando(true);setHistoricoErro("");
     try{
-      const {data,error}=await supabase.from("vendas").select("*").eq("empresa_id",empresaId).limit(1000);
-      if(error)throw new Error(error.message);
-      const vendas=(data||[]) as Record<string,unknown>[];
       const {data:{session}}=await supabase.auth.getSession();
+      const resposta=await fetchGuia('/api/consulta-vendas',{headers:{Authorization:`Bearer ${session?.access_token||''}`},cache:'no-store'});
+      const dados=await resposta.json();if(!resposta.ok)throw Error(dados.error);
+      const vendas=dados.vendas as Record<string,unknown>[];
       let trocas:Record<string,unknown>[]=[],tp:Record<string,unknown>[]= [];
       try{const tr=await fetchGuia('/api/trocas/historico',{headers:{Authorization:`Bearer ${session?.access_token||''}`},cache:'no-store'});const td=await tr.json();if(!tr.ok)throw Error(td.error);
       trocas=td.trocas.map((x:Record<string,unknown>)=>({...x,operacao:'troca',numero:String(x.id).slice(0,8),criada_em:x.concluido_em}));
@@ -819,14 +820,11 @@ export default function PDV() {
       setHistoricoVendas([...vendas,...trocas]);
       setHistoricoPagamentosErro("");
       if(!vendas.length){setHistoricoPagamentosLista(tp);return;}
-      const ids=vendas.map(v=>String(v.id||"")).filter(Boolean);
-      const consulta=await supabase.from("venda_pagamentos").select("id,venda_id,forma,valor,modalidade").in("venda_id",ids);
-      if(consulta.error){setHistoricoPagamentosLista([]);setHistoricoPagamentosErro("Não foi possível consultar as formas de pagamento: "+consulta.error.message);}
-      else setHistoricoPagamentosLista([...((consulta.data||[]) as Record<string,unknown>[]),...tp]);
+      setHistoricoPagamentosLista([...(dados.pagamentos as Record<string,unknown>[]),...tp]);
     }catch(e){setHistoricoErro(e instanceof Error?e.message:"Não foi possível consultar as vendas.");}
     finally{setHistoricoCarregando(false);}
   }
-  function abrirHistorico(){setHistoricoAberto(true);setHistoricoDetalhe(null);setHistoricoPeriodo(turno?"turno":"hoje");setHistoricoBusca("");void carregarHistorico();}
+  function abrirHistorico(){if(perfilFuncionario!=="administrador")return;setHistoricoAberto(true);setHistoricoDetalhe(null);setHistoricoPeriodo(turno?"turno":"hoje");setHistoricoBusca("");void carregarHistorico();}
 
   async function abrirDetalheHistorico(venda:Record<string,unknown>){
     if(!supabase||!empresaId)return;
@@ -1465,6 +1463,7 @@ export default function PDV() {
   }, []);
 
   const encontrados = resultadosVenda.filter(p=>!!busca.trim()&&(p.descricao.toLowerCase().includes(busca.trim().toLowerCase())||String(p.codigo)===busca.trim()||p.codigo_barras===busca.trim()));
+  const produtoIdentificado = produtoPendente ?? encontrados.find(p=>p.codigo_barras===busca.trim()||String(p.codigo)===busca.trim()) ?? (!busca.trim()?carrinho.find(l=>l.produto.id===itemSelecionado)?.produto:undefined);
   async function buscarAgora(termo:string,limite=50):Promise<Produto[]> {
     if(!supabase||!empresaId||!termo.trim())return [];
     const lista=await pesquisarProdutos(supabase,empresaId,termo,true,limite) as Produto[];
@@ -1890,7 +1889,7 @@ export default function PDV() {
           </div>
         </section>
         <section className="ev-novo-lateral"><div className="ev-novo-secao"><div className="ev-m2-side-heading"><span aria-hidden="true">▱</span><div><h2>Gestão do Caixa</h2><p>Operações e consultas do turno</p></div></div></div><div className="ev-novo-acoes">
-          <button type="button" onClick={()=>{if(!turno||caixaEmConferencia||verificandoConferencia){setErroCaixa("Abra um turno disponível para receber crediário.");return;}setReceberCrediario(true);}}><span className="ev-novo-icone">$</span><span><strong>Receber Crediário</strong><small>Consultar e receber parcelas</small></span></button><button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone">▤</span><span><strong>Consulta de vendas</strong><small>Consultar turno e vendas do dia</small></span><em>Consultar →</em></button>
+          <button type="button" onClick={()=>{if(!turno||caixaEmConferencia||verificandoConferencia){setErroCaixa("Abra um turno disponível para receber crediário.");return;}setReceberCrediario(true);}}><span className="ev-novo-icone">$</span><span><strong>Receber Crediário</strong><small>Consultar e receber parcelas</small></span></button>{perfilFuncionario==="administrador"&&<button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone">▤</span><span><strong>Consulta de vendas</strong><small>Consultar turno e vendas do dia</small></span><em>Consultar →</em></button>}
           <button type="button" onClick={abrirCancelamentos} title="Localizar venda para cancelamento"><span className="ev-novo-icone">⇄</span><span><strong>Cancelamento de venda</strong><small>Localizar venda original</small></span><em>Acessar →</em></button>
     {empresaId&&usuarioId&&<RelatoriosConferencia turnoId={turno?.id||""} />}
           <button type="button" onClick={()=>abrirMovCaixa("sangria")} title="Retirar dinheiro da gaveta"><span className="ev-novo-icone">−</span><span><strong>Sangria</strong><small>Retirada de dinheiro do turno</small></span><em>Registrar →</em></button>
@@ -1949,7 +1948,7 @@ export default function PDV() {
           </div></section></div>}
       </div>
     </section></div>}
-    {historicoAberto&&<div className="ev-hist-fundo" role="presentation"><section className="ev-hist-modal ev-hist-compacto" role="dialog" aria-modal="true" aria-label="Consulta de vendas">
+    {perfilFuncionario==="administrador"&&historicoAberto&&<div className="ev-hist-fundo" role="presentation"><section className="ev-hist-modal ev-hist-compacto" role="dialog" aria-modal="true" aria-label="Consulta de vendas">
       <header className="ev-hist-topo"><div><h2>{historicoDetalhe?`${historicoDetalhe.operacao==='troca'?'Troca':'Venda'} #${historicoNumero(historicoDetalhe)}`:"Consulta de vendas"}</h2></div><button type="button" onClick={()=>historicoDetalhe?setHistoricoDetalhe(null):setHistoricoAberto(false)} aria-label="Voltar ou fechar">{historicoDetalhe?"← Voltar":"✕"}</button></header>
       {historicoDetalhe ? <div className="ev-hist-corpo">
         <div className="ev-hist-resumo"><div><small>Data e hora</small><strong>{historicoHorario(historicoDetalhe)}</strong></div><div><small>Total</small><strong>{dinheiro(historicoValor(historicoDetalhe,"total","valor_total"))}</strong></div><div><small>Recibo</small><strong>#{historicoNumero(historicoDetalhe)}</strong></div></div>
@@ -2301,7 +2300,7 @@ export default function PDV() {
             }
             if(e.key==="ArrowDown"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.min(n+1,Math.max(0,encontrados.length-1)));}
             if(e.key==="ArrowUp"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.max(0,n-1));}
-          }}/></div><button type="button" onClick={()=>void abrirPesquisaCliente()} aria-label="Buscar produtos e clientes (F2)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><small>(F2)</small></button>
+          }}/>{produtoIdentificado&&<div className="ev-produto-identificado" aria-live="polite"><strong>{produtoIdentificado.descricao}</strong><small>{produtoIdentificado.codigo_barras||produtoIdentificado.codigo}</small></div>}</div><button type="button" onClick={()=>void abrirPesquisaCliente()} aria-label="Buscar produtos e clientes (F2)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><small>(F2)</small></button>
 {!produtoPendente && busca.trim() && !encontrados.some(p=>String(p.codigo)===busca.trim()||p.codigo_barras===busca.trim()) && <div className="ev-pdv-sugestoes" role="listbox" aria-label="Produtos encontrados">
             {encontrados.length ? encontrados.map((p,i)=><button type="button" key={p.id} className={i===selecionado?"ativo":""} onClick={()=>prepararProduto(p)}>
               <span>{p.descricao}</span><strong>{dinheiro(Number(p.preco_venda))}</strong>
@@ -2928,3 +2927,4 @@ export default function PDV() {
 `}</style>
   </main>;
 }
+
