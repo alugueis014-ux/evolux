@@ -185,7 +185,7 @@ export default function VincularItensXml({empresaId,fornecedorId,itens,itensCons
  const prontos=itens.filter(registradoItem).length;
  const filtrados=itens.filter(i=>filtro==="todos"||(filtro==="ok"?registradoItem(i):!registradoItem(i)));
  useEffect(()=>{onStatusChange?.(!carregando&&!erro&&prontos===itens.length&&itens.length>0);},[carregando,erro,prontos,itens.length,onStatusChange]);
- const largurasColunas=renderCustos?[3,7,16,15,4,6,3,6,7,5,6,5,17]:[3,9,21,19,4,6,4,7,5,5,17];
+ const largurasColunas=renderCustos?[3,6,14,13,4,6,3,6,12,5,6,5,17]:[3,9,21,19,4,6,4,7,5,5,17];
  const formatMoney=(n:string|undefined)=>{const v=Number(n??0);return Number.isFinite(v)?v.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):"—";};
  return <section className="ev-link-section">
   <div className="ev-link-heading" style={{background:"transparent",color:"#10234b"}}><strong>Conferência dos produtos</strong><span className={prontos===itens.length?"ev-count-ok":"ev-count-pending"}>{prontos} de {itens.length} produtos vinculados</span></div>
@@ -280,7 +280,7 @@ export default function VincularItensXml({empresaId,fornecedorId,itens,itensCons
 .ev-link-section .ev-nfe-grid td.ev-num .ev-cost-field input:focus { outline: 2px solid #2563eb; outline-offset: 0; }
 .ev-link-section .ev-nfe-grid th:nth-child(8),
 .ev-link-section .ev-nfe-grid-st th:nth-child(9) { padding-right: 13px !important; text-align: right !important; }
-.ev-link-section .ev-nfe-grid-st th.ev-st-header {text-align:center!important;padding:6px 3px!important;white-space:nowrap!important;}
+.ev-link-section .ev-nfe-grid-st th.ev-st-header {text-align:center!important;padding:6px 5px!important;white-space:normal!important;}
 .ev-nfe-grid .ev-st-linha{display:flex;align-items:center;gap:6px;width:100%;min-width:0}
 .ev-nfe-grid .ev-st-linha-titulo{justify-content:center}
 .ev-nfe-grid .ev-st-linha-titulo span:first-child{font-size:11px;white-space:normal}
