@@ -25,3 +25,43 @@ export async function fetchGuia(input: string, init: RequestInit = {}){
   throw e;
  }
 }
+
+
+type IdentidadeFuncionario = {
+ empresaId: string;
+ funcionarioId: string;
+ nome: string;
+ papel: 'administrador' | 'vendedor';
+};
+
+let verificacao: { guia: string; promessa: Promise<IdentidadeFuncionario | null> } | undefined;
+
+export function validarOuRestaurarFuncionario(token: string) {
+ const guia = sessionStorage.getItem(CHAVE) || novaSessaoGuia();
+ if (verificacao?.guia === guia) return verificacao.promessa;
+ const empresaId = sessionStorage.getItem('evolux_empresa_selecionada');
+ const funcionarioId = sessionStorage.getItem('evolux_funcionario_validado');
+ const headers = { Authorization: `Bearer ${token}` };
+ const promessa = (async () => {
+  let resposta = await fetchGuia('/api/funcionarios/validar', { headers, cache: 'no-store' });
+  if (sessionStorage.getItem(CHAVE) !== guia) return null;
+  if (resposta.status === 401) {
+   resposta = await fetchGuia('/api/dispositivo', {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ esperado: funcionarioId, empresaEsperada: empresaId }),
+    signal: AbortSignal.timeout(30000),
+   });
+  }
+  if (sessionStorage.getItem(CHAVE) !== guia || resposta.status === 401 || resposta.status === 403) return null;
+  if (!resposta.ok) throw Error('Não foi possível verificar a sessão. Tente novamente.');
+  const identidade: IdentidadeFuncionario = await resposta.json();
+  if (sessionStorage.getItem(CHAVE) !== guia ||
+      (funcionarioId && identidade.funcionarioId !== funcionarioId) ||
+      (empresaId && identidade.empresaId !== empresaId)) return null;
+  sessionStorage.setItem('evolux_funcionario_validado', identidade.funcionarioId);
+  sessionStorage.setItem('evolux_empresa_selecionada', identidade.empresaId);
+  return identidade;
+ })().finally(() => { if (verificacao?.guia === guia) verificacao = undefined; });
+ verificacao = { guia, promessa };
+ return promessa;
+}

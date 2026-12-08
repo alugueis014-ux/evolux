@@ -24,7 +24,7 @@ export async function GET(req:NextRequest){
  for(const [t,cols,dest] of [['venda_itens','id,venda_id,produto_id,descricao,quantidade,subtotal,custo_unitario',itens],['venda_pagamentos','id,venda_id,forma,modalidade,valor,taxa_valor,valor_liquido',pagamentos]] as const){for(let o=0;;o+=500){const r=await c.admin.from(t).select(cols).in('venda_id',ids).order('id').range(o,o+499);if(r.error)throw r.error;dest.push(...(r.data as unknown as Record<string,unknown>[]));if(r.data.length<500)break;}}
  }
  async function cadastro(t:string,cols:string){const rows=[];for(let o=0;;o+=500){const r=await c!.admin.from(t).select(cols).eq('empresa_id',f!.empresaId).order('id').range(o,o+499);if(r.error)throw r.error;rows.push(...r.data);if(r.data.length<500)return rows;}}
- const [clientes,turnos,funcionarios]=await Promise.all([cadastro('clientes','id,nome'),cadastro('caixa_turnos','id,numero,funcionario_id,situacao'),cadastro('evolux_funcionarios','id,nome')]);
+ const [clientes,turnos,funcionarios]=await Promise.all([cadastro('clientes','id,nome'),cadastro('caixa_turnos','id,numero,funcionario_id,situacao,aberto_em,fechado_em'),cadastro('evolux_funcionarios','id,nome')]);
  const produtos: {id:string;codigo_barras:string|null}[]=[];
  const idsProdutos=[...new Set(itens.map(i=>String(i.produto_id)).filter(id=>id&&id!=='null'&&id!=='undefined'))];
  for(let i=0;i<idsProdutos.length;i+=100){const r=await dbLeitura.from('produtos').select('id,codigo_barras').eq('empresa_id',f.empresaId).in('id',idsProdutos.slice(i,i+100));if(r.error)throw r.error;produtos.push(...r.data);}

@@ -16,7 +16,7 @@ export async function POST(req:NextRequest){
    if(pending)return NextResponse.json({ok:true});
    const {error}=await c.admin.from('evolux_recuperacoes_pin').insert({empresa_id:empresaId,funcionario_id:funcionarioId});
    if(error)return fail(error.code==='23505'?'Solicitação já registrada':'Falha ao registrar solicitação',409);
-   after(()=>avisar(empresaId,'recuperacao-pin'));return NextResponse.json({ok:true});
+   after(()=>avisar(empresaId,'recuperacao-pin-'+crypto.randomUUID()));return NextResponse.json({ok:true});
   }
   if(b.action==='redefinir'){
    const codigo=String(b.codigo||'').trim(),novoPin=String(b.novoPin||'');

@@ -62,7 +62,7 @@ export function limparCookieFuncionario(req:NextRequest,res:NextResponse){
 }
 // Esta função deve ser chamada pelas rotas financeiras, junto à autenticação Supabase.
 // A assinatura prova a origem do cookie; a consulta verifica funcionário ativo e vínculo à empresa.
-export async function validarSessaoFuncionario(req:NextRequest,usuarioAuthId:string,admin:{from:(table:string)=>any},linksVerificados?:readonly {empresa_id:string}[]){
+export async function validarSessaoFuncionario(req:NextRequest,usuarioAuthId:string,admin:{from:(table:string)=>any},linksVerificados?:readonly {empresa_id:string}[],propagarFalhaConsulta=false){
  const sessao=lerSessaoFuncionario(req);
  if(!sessao||sessao.usuarioAuthId!==usuarioAuthId)return null;
  if(linksVerificados && !linksVerificados.some(l=>l.empresa_id===sessao.empresaId))return null;
@@ -70,8 +70,9 @@ export async function validarSessaoFuncionario(req:NextRequest,usuarioAuthId:str
  admin.from('evolux_funcionarios').select('id,empresa_id,nome,papel,ativo').eq('id',sessao.funcionarioId).eq('empresa_id',sessao.empresaId).eq('ativo',true).maybeSingle(),
  linksVerificados ? Promise.resolve({data:{empresa_id:sessao.empresaId},error:null}) : admin.from('empresa_usuarios').select('empresa_id').eq('empresa_id',sessao.empresaId).eq('usuario_id',usuarioAuthId).maybeSingle()
  ]);
+ if(propagarFalhaConsulta&&(error||erroVinculo))throw Error('Falha temporária ao validar funcionário');
  if(error||!data)return null;
- if(sessao.dispositivo){const r=await admin.from("evolux_dispositivos").select("id").eq("id",sessao.dispositivo).eq("funcionario_id",sessao.funcionarioId).eq("usuario_auth_id",usuarioAuthId).gt("expira_em",new Date().toISOString()).maybeSingle();if(r.error||!r.data||data.papel!=="administrador")return null;}
+ if(sessao.dispositivo){const r=await admin.from("evolux_dispositivos").select("id").eq("id",sessao.dispositivo).eq("funcionario_id",sessao.funcionarioId).eq("usuario_auth_id",usuarioAuthId).gt("expira_em",new Date().toISOString()).maybeSingle();if(propagarFalhaConsulta&&r.error)throw Error('Falha temporária ao validar dispositivo');if(r.error||!r.data||data.papel!=="administrador")return null;}
  if(erroVinculo||!vinculo)return null;
  return {empresaId:sessao.empresaId,funcionarioId:data.id,nome:data.nome,papel:data.papel};
 }

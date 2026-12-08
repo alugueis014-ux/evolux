@@ -20,18 +20,32 @@ export async function POST(req:NextRequest){
   const {data:funcionario,error:erroFuncionario}=await c.admin.from('evolux_funcionarios')
    .select('id,papel,ativo,nome').eq('empresa_id',empresaId).eq('id',id).maybeSingle();
   if(erroFuncionario||!funcionario?.ativo||funcionario.papel!==result.perfil)return NextResponse.json({error:'Funcionário não autorizado'},{status:403});
-  const anterior=lerSessaoFuncionario(req)?.dispositivo;
-  if(anterior){const r=await c.admin.from('evolux_dispositivos').delete().eq('id',anterior).eq('usuario_auth_id',c.user.id);if(r.error)return NextResponse.json({error:'Falha ao revogar dispositivo anterior'},{status:500});}
-  let dispositivo:string|undefined;
-  const response=NextResponse.json({ok:true,papel:funcionario.papel});
+  const manter = body.manter === true && funcionario.papel === 'administrador';
+  const lembrado = lerDispositivo(req);
+  const anterior = lerSessaoFuncionario(req)?.dispositivo;
+  let dispositivo: string | undefined;
+  const response = NextResponse.json({ok:true,papel:funcionario.papel});
   response.cookies.delete('evolux_admin_dispositivo');
-  if(anterior&&lerDispositivo(req)===anterior)response.cookies.delete(COOKIE_DISPOSITIVO);
-  if(body.manter===true&&funcionario.papel==='administrador'){
+  if (manter && lembrado) {
+   const existente = await c.admin.from('evolux_dispositivos').update({expira_em:validadeDispositivo()})
+    .eq('id',lembrado).eq('empresa_id',empresaId).eq('funcionario_id',id)
+    .eq('usuario_auth_id',c.user.id).gt('expira_em',new Date().toISOString()).select('id').maybeSingle();
+   if (existente.error) return NextResponse.json({error:'Não foi possível renovar dispositivo'},{status:500});
+   dispositivo = existente.data?.id;
+  }
+  if (manter && !dispositivo) {
    const r=await c.admin.from('evolux_dispositivos').insert({empresa_id:empresaId,funcionario_id:id,usuario_auth_id:c.user.id,expira_em:validadeDispositivo()}).select('id').single();
    if(r.error)return NextResponse.json({error:'Não foi possível registrar dispositivo'},{status:500});
    dispositivo=r.data.id;
-   response.cookies.set(COOKIE_DISPOSITIVO,tokenDispositivo(req,dispositivo!),{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:DURACAO_DISPOSITIVO});
   }
+  const revogar = [...new Set([anterior, lembrado])].filter((d): d is string => Boolean(d && d !== dispositivo));
+  if (revogar.length) {
+   const r=await c.admin.from('evolux_dispositivos').delete().in('id',revogar).eq('usuario_auth_id',c.user.id);
+   if(r.error)return NextResponse.json({error:'Falha ao revogar dispositivo anterior'},{status:500});
+  }
+  if (dispositivo) {
+   response.cookies.set(COOKIE_DISPOSITIVO,tokenDispositivo(req,dispositivo),{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:DURACAO_DISPOSITIVO});
+  } else if (lembrado) response.cookies.delete(COOKIE_DISPOSITIVO);
   const token=emitirSessaoFuncionario(req,empresaId,id,c.user.id,dispositivo);
   const registro=await c.admin.from('evolux_historico_acessos').insert({empresa_id:empresaId,funcionario_id:id,nome:funcionario.nome,papel:funcionario.papel});
   if(registro.error)console.error('Falha na auditoria de acesso',registro.error.code);
@@ -45,9 +59,11 @@ export async function DELETE(req:NextRequest){
  const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
  const sessao=lerSessaoFuncionario(req);
  if(sessao&&sessao.usuarioAuthId!==c.user.id)return NextResponse.json({error:'Sessão inválida'},{status:403});
- if(sessao?.dispositivo){const {clients}=await import("@/lib/funcionarios-server");const r=await clients().admin.from("evolux_dispositivos").delete().eq("id",sessao.dispositivo).eq("usuario_auth_id",c.user.id);if(r.error)return NextResponse.json({error:"Falha ao revogar dispositivo"},{status:500});}
+ const lembrado=lerDispositivo(req);
+ const dispositivo=sessao?.dispositivo ?? (!sessao ? lembrado : null);
+ if(dispositivo){const r=await c.admin.from("evolux_dispositivos").delete().eq("id",dispositivo).eq("usuario_auth_id",c.user.id);if(r.error)return NextResponse.json({error:"Falha ao revogar dispositivo"},{status:500});}
  const response=NextResponse.json({ok:true});
- if(sessao?.dispositivo&&lerDispositivo(req)===sessao.dispositivo)response.cookies.delete(COOKIE_DISPOSITIVO);
+ if(dispositivo && lembrado===dispositivo)response.cookies.delete(COOKIE_DISPOSITIVO);
  response.cookies.delete("evolux_admin_dispositivo");
  limparCookieFuncionario(req,response);
  return response;
@@ -55,15 +71,16 @@ export async function DELETE(req:NextRequest){
 
 export async function GET(req:NextRequest){
  try{
-  const c=await company(req);
+  const c=await company(req,true);
   if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
-  const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
+  const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links,true);
   if(!f)return NextResponse.json({error:'Selecione o funcionário novamente'},{status:401});
   const response=NextResponse.json(f,{headers:{'Cache-Control':'no-store'}});
   const dispositivo=lerSessaoFuncionario(req)?.dispositivo;
   if(dispositivo){
    const r=await c.admin.from('evolux_dispositivos').update({expira_em:validadeDispositivo()}).eq('id',dispositivo).eq('funcionario_id',f.funcionarioId).eq('usuario_auth_id',c.user.id).gt('expira_em',new Date().toISOString()).select('id').maybeSingle();
-   if(r.error||!r.data)return NextResponse.json({error:'Dispositivo indisponível'},{status:401});
+   if(r.error)return NextResponse.json({error:'Falha temporária ao renovar dispositivo'},{status:503});
+   if(!r.data)return NextResponse.json({error:'Dispositivo indisponível'},{status:401});
    if(lerDispositivo(req)===dispositivo)response.cookies.set(COOKIE_DISPOSITIVO,tokenDispositivo(req,dispositivo),{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/',maxAge:DURACAO_DISPOSITIVO});
   }
   definirCookieFuncionario(req,response,emitirSessaoFuncionario(req,f.empresaId,f.funcionarioId,c.user.id,dispositivo));

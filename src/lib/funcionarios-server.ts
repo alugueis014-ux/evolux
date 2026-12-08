@@ -8,11 +8,12 @@ export function clients(){
  if(!url||!pub||!secret)throw new Error('Configuração Supabase ausente');
  return {auth:createClient(url,pub,{auth:{persistSession:false,autoRefreshToken:false}}),admin:createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}})};
 }
-export async function company(req:NextRequest){
+export async function company(req:NextRequest,propagarFalhaAuth=false){
  const {auth,admin}=clients();
  const token=req.headers.get('authorization')?.replace(/^Bearer\s+/i,'');
  if(!token)return null;
  const {data:{user},error}=await auth.auth.getUser(token);
+ if(propagarFalhaAuth&&error&&(!error.status||error.status===429||error.status>=500))throw Error('Falha temporária na autenticação');
  if(error||!user)return null;
  const {data:links,error:le}=await admin.from('empresa_usuarios').select('empresa_id,papel').eq('usuario_id',user.id);
  if(le)throw new Error('Falha de vínculo: '+le.code);

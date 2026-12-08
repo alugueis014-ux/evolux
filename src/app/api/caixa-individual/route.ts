@@ -92,6 +92,13 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
    const {data,error}=await admin.rpc('evolux_confirmar_estorno_individual',{p_cancelamento_id:id,p_empresa_id:f.empresaId,p_funcionario_id:f.funcionarioId,p_usuario_auth_id:c.user.id,p_observacao:obs});
    if(error)return fail(error.message);return NextResponse.json(data,{headers});
   }
+  if(action==='cancelar_abertura'){
+   const id=String(body.turno_id||''), motivo=String(body.motivo||'').trim();
+   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||motivo.length<5||motivo.length>1000)return fail('Informe um motivo de 5 a 1000 caracteres.');
+   const r=await admin.rpc('evolux_cancelar_abertura_caixa',{p_turno_id:id,p_empresa_id:f.empresaId,p_funcionario_id:f.funcionarioId,p_usuario_auth_id:c.user.id,p_motivo:motivo});
+   if(r.error)return fail(r.error.code==='PGRST202'?'Aplique a migração Caixa - Cancelamento de abertura.':r.error.message);
+   return NextResponse.json({ok:true},{headers});
+  }
   if(action==='reabrir'){
    if(f.papel!=='administrador')return fail('Acesso restrito à administração',403);
    const id=String(body.turno_id||''),motivo=String(body.motivo||'').trim(),pin=String(body.pin||'');
@@ -111,7 +118,7 @@ async function handle(req:NextRequest,method:'GET'|'POST'){
   }
   if(action==='enviar'){
    const {data,error}=await admin.rpc('evolux_caixa_enviar_individual',{p_turno_id:body.turno_id,p_funcionario_id:f.funcionarioId,p_usuario_auth_id:c.user.id,p_dinheiro:body.dinheiro,p_pix:body.pix,p_cartao:body.cartao,p_justificativa:body.justificativa||null});
-   if(error)return fail(error.message);after(()=>avisar(f.empresaId,'conferencia-caixa'));return NextResponse.json(data,{headers});
+   if(error)return fail(error.message);after(()=>avisar(f.empresaId,'conferencia-caixa-'+crypto.randomUUID()));return NextResponse.json(data,{headers});
   }
   if(action==='decidir'){
    if(f.papel!=='administrador')return fail('Somente administrador pode aprovar ou devolver',403);

@@ -1,5 +1,5 @@
 "use client";
-import {fetchGuia,limparSessaoGuia} from "@/lib/sessao-guia-client";
+import {fetchGuia,limparSessaoGuia,validarOuRestaurarFuncionario} from "@/lib/sessao-guia-client";
 import {pagamentosLiquidos} from "@/lib/pagamentos-liquidos";
 import Crediario from "../dashboard/Crediario";
 import NumericInput from "../NumericInput";
@@ -8,19 +8,20 @@ import NumericInput from "../NumericInput";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import Link from "next/link";
 import RelatoriosConferencia from "./RelatoriosConferencia";
+import CabecalhoModalCaixa from "./CabecalhoModalCaixa";
 import ClientesModal from "../dashboard/ClientesModal";
 import ProdutoCadastroRapido from "./ProdutoCadastroRapido";
 import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 import {caixaIndividual} from "@/lib/caixa-individual-client";
 import {temAteDuasCasas} from "@/lib/dinheiro";
 import {observarCadastros,useAtualizacaoCadastros,type EventoCadastro} from "@/lib/realtime-cadastros";
-import {pesquisarProdutos} from "@/lib/produtos-client";
+import {identificarVariacaoPdv,pesquisarProdutos} from "@/lib/produtos-client";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const supabase = url && key ? createClient(url, key) : null;
 
-type Produto = { id: string; preco_custo?: number | null; codigo: number; descricao: string; codigo_barras: string | null; preco_venda: number; estoque_atual: number; ativo: boolean };
+type Produto = { id: string; produto_principal_id?: string; preco_custo?: number | null; codigo: number; descricao: string; codigo_barras: string | null; preco_venda: number; estoque_atual: number; ativo: boolean };
 type Linha = { produto: Produto; quantidade: number };
 const dinheiro = (valor: number) => valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -28,6 +29,32 @@ function RelogioPDV(){
   const [hora,setHora]=useState("");
   useEffect(()=>{const atualizar=()=>setHora(new Date().toLocaleTimeString("pt-BR"));atualizar();const timer=window.setInterval(atualizar,1000);return()=>window.clearInterval(timer);},[]);
   return <strong>{hora || "--:--:--"}</strong>;
+}
+
+const caminhosIconesPdv = {
+  caixa: "M3 9h18v11H3zM5 9l2-5h10l2 5M3 14h18m-11 3h4",
+  operador: "M4 21v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  turno: "M4 7h16v13H4zM8 7V4h8v3M4 12h16m-10 0v2h4v-2",
+  data: "M4 6h16v15H4zM4 11h16M8 3v5m8-5v5",
+  relogio: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2",
+  venda: "M2 3h3l3 12h11l2-9H6M10 20a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm10 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z",
+  busca: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 5 5",
+  fecharCaixa: "M4 5h16v15H4zM4 10h16m-10 4 4 4m0-4-4 4",
+  preparo: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4",
+  cancelamento: "M4 11a8 8 0 1 1 2 7M4 5v6h6",
+  lista: "M4 4h16v16H4zM8 9h8m-8 6h8",
+  crediario: "M4 6h16v12H4zM4 10h16m-12 4h3",
+  sangria: "M5 12h14",
+  suprimento: "M5 12h14m-7-7v14",
+  sair: "M11 4H4v16h7m3-13 5 5-5 5m-5-5h10",
+  alerta: "M12 3 2 21h20L12 3Zm0 7v4m0 3h.01",
+} as const;
+
+function IconePdv({ nome }: { nome: keyof typeof caminhosIconesPdv }) {
+  return <svg className="ev-pdv-icone-svg" viewBox="0 0 24 24" width="24" height="24" fill="none"
+    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={caminhosIconesPdv[nome]} />
+  </svg>;
 }
 
 export default function PDV() {
@@ -118,13 +145,13 @@ export default function PDV() {
   const [erroCaixa, setErroCaixa] = useState("");
   const [dataAbertura, setDataAbertura] = useState("");
   // EVOLUX 24.7.1 — Sangria e suprimento diretamente no Caixa Livre.
-  const [movCaixaTipo,setMovCaixaTipo]=useState<"sangria"|"suprimento"|null>(null);
+  const [movCaixaTipo,setMovCaixaTipo]=useState<"sangria"|"suprimento"|"cancelar_abertura"|null>(null);
   const [movCaixaValor,setMovCaixaValor]=useState("");
   const [movCaixaMotivo,setMovCaixaMotivo]=useState("");
   const [movCaixaErro,setMovCaixaErro]=useState("");
   const [movCaixaSalvando,setMovCaixaSalvando]=useState(false);
   const movCaixaChave=useRef<string|null>(null);
-  function abrirMovCaixa(tipo:"sangria"|"suprimento"){
+  function abrirMovCaixa(tipo:"sangria"|"suprimento"|"cancelar_abertura"){
     if(!turno){setErroCaixa("Abra um turno de caixa antes de registrar movimentações.");return;}
     if(caixaEmConferencia||verificandoConferencia){setErroCaixa(avisoConferencia);return;}
     setMovCaixaTipo(tipo);setMovCaixaValor("");setMovCaixaMotivo("");setMovCaixaErro("");movCaixaChave.current=null;
@@ -132,6 +159,20 @@ export default function PDV() {
   async function salvarMovCaixa(){
     if(!supabase||!turno||!movCaixaTipo||movCaixaSalvando)return;
     try{if(await verificarConferencia(turno.id)){setMovCaixaErro(avisoConferencia);return;}}catch(e){setMovCaixaErro(e instanceof Error?e.message:"Não foi possível verificar o turno.");return;}
+    if(movCaixaTipo==='cancelar_abertura'){
+      if(movCaixaMotivo.trim().length<5){setMovCaixaErro("Informe o motivo com pelo menos 5 caracteres.");return;}
+      setMovCaixaSalvando(true);setMovCaixaErro("");
+      try{
+        const {data:{session}}=await supabase.auth.getSession();
+        if(!session)throw Error("Sessão expirada.");
+        const resposta=await fetchGuia('/api/caixa-individual',{method:'POST',headers:{Authorization:`Bearer ${session.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({acao:'cancelar_abertura',turno_id:turno.id,motivo:movCaixaMotivo.trim()})});
+        const dados=await resposta.json();
+        if(!resposta.ok)throw Error(dados.error||'Falha ao cancelar abertura.');
+        setTurno(null);setMovCaixaTipo(null);setAvisoLiberacao("A abertura do turno foi cancelada.");
+      }catch(e){setMovCaixaErro(e instanceof Error?e.message:"Não foi possível cancelar a abertura.");}
+      finally{setMovCaixaSalvando(false);}
+      return;
+    }
     const texto=movCaixaValor.trim().replace(/\./g,"").replace(",",".");
     if(!/^\d+(?:\.\d{1,2})?$/.test(texto)||Number(texto)<=0){setMovCaixaErro("Informe um valor positivo com até duas casas decimais.");return;}
     if(movCaixaMotivo.trim().length<5){setMovCaixaErro("Informe um motivo com pelo menos 5 caracteres.");return;}
@@ -229,6 +270,8 @@ export default function PDV() {
   const [trocaPDVQtd,setTrocaPDVQtd]=useState("1");
   const [trocaPDVCondicao,setTrocaPDVCondicao]=useState("bom");
   const [trocaPDVFinalizar,setTrocaPDVFinalizar]=useState(false);
+  const [trocaValorEntregue,setTrocaValorEntregue]=useState("");
+  const [trocaDinheiroEntregue,setTrocaDinheiroEntregue]=useState(false);
   const [trocaPDVOcupada,setTrocaPDVOcupada]=useState(false);
   const trocaPDVLock=useRef(false);
   const trocaPDVChave=useRef<string|null>(null);
@@ -1059,6 +1102,14 @@ export default function PDV() {
 
   const [busca, setBusca] = useState("");
   const [erro, setErro] = useState("");
+  const [codigoNaoCadastrado, setCodigoNaoCadastrado] = useState("");
+  const avisoProdutoRef = useRef<HTMLDialogElement>(null);
+  const [confirmandoLeitura, setConfirmandoLeitura] = useState(false);
+
+  useEffect(() => {
+    const aviso = avisoProdutoRef.current;
+    if (codigoNaoCadastrado && aviso && !aviso.open) { aviso.showModal(); aviso.querySelector("button")?.focus(); }
+  }, [codigoNaoCadastrado]);
   const [carregando, setCarregando] = useState(true);
   const [selecionado, setSelecionado] = useState(0);
   const buscaRef = useRef<HTMLInputElement>(null);
@@ -1290,6 +1341,7 @@ export default function PDV() {
 
   useEffect(() => {
     const atalho = (e: KeyboardEvent) => {
+      if (avisoProdutoRef.current?.open) return;
       if(receberCrediario){if(/^F\d+$/.test(e.key))e.preventDefault();return;}
       if(edicaoQtd){if(e.key==="Enter"){e.preventDefault();if(!e.repeat)void confirmarQtd();return;}if(e.key==="Escape"){e.preventDefault();setEdicaoQtd(null);}else if(e.key.startsWith("F"))e.preventDefault();return;}
       if(financeiraPedido||financeiraOcupada){e.preventDefault();return;}
@@ -1357,10 +1409,10 @@ export default function PDV() {
           }
           if(e.key==="Escape"){e.preventDefault();if(vendaConfirmada){novaVendaAposConfirmacao();}else fecharPagamento();return;}
           if(modalOperacao==="pagamento"){
-            if(e.key==="F1"){e.preventDefault();focarPagamento("dinheiro");}
-            if(e.key==="F2"){e.preventDefault();focarPagamento("pix");}
-            if(e.key==="F3"){e.preventDefault();selecionarModalidadeCartao("debito");focarPagamento("cartao_debito");}
-            if(e.key==="F4"){e.preventDefault();selecionarModalidadeCartao("credito");focarPagamento("cartao_credito");}
+            if(e.key==="F1"){e.preventDefault();if(!e.repeat)preencherPagamento("dinheiro");}
+            if(e.key==="F2"){e.preventDefault();if(!e.repeat)preencherPagamento("pix");}
+            if(e.key==="F3"){e.preventDefault();if(!e.repeat)preencherPagamento("debito");}
+            if(e.key==="F4"){e.preventDefault();if(!e.repeat)preencherPagamento("credito");}
             if(e.key==="F6"){e.preventDefault();focarPagamento("desconto");}
             if(e.key==="F12"){e.preventDefault();if(vendaConfirmada)imprimirCupom();else void confirmarPagamento();}
           }
@@ -1406,7 +1458,7 @@ export default function PDV() {
       if (e.key === "F11") { e.preventDefault(); document.getElementById("ev-modo-inicial")?.focus(); }
       if (e.key === "F12") { e.preventDefault(); document.getElementById("ev-operador-inicial")?.focus(); }
     };
-    const capturarQtd=(e:KeyboardEvent)=>{if(!receberCrediario&&e.key==="F6"&&telaVenda&&!modalOperacao&&!modalCliente&&!modalPesquisa&&!trocaPDVAtiva&&!trocaPDVBuscaAberta&&!trocaPDVFinalizar&&!cadastroRapido&&!cancelamentoAberto&&!pinAcao&&!financeiraPedido&&!financeiraOcupada){e.preventDefault();e.stopPropagation();if(!e.repeat&&!edicaoQtd)abrirEdicaoQtd(itemSelecionado);}};
+    const capturarQtd=(e:KeyboardEvent)=>{if(!avisoProdutoRef.current?.open&&!receberCrediario&&e.key==="F6"&&telaVenda&&!modalOperacao&&!modalCliente&&!modalPesquisa&&!trocaPDVAtiva&&!trocaPDVBuscaAberta&&!trocaPDVFinalizar&&!cadastroRapido&&!cancelamentoAberto&&!pinAcao&&!financeiraPedido&&!financeiraOcupada){e.preventDefault();e.stopPropagation();if(!e.repeat&&!edicaoQtd)abrirEdicaoQtd(itemSelecionado);}};
     window.addEventListener("keydown", capturarQtd, true);
     window.addEventListener("keydown", atalho);
     return () => {window.removeEventListener("keydown", capturarQtd, true);window.removeEventListener("keydown", atalho);};
@@ -1416,29 +1468,22 @@ export default function PDV() {
     let ativo = true;
     async function iniciar() {
       if (!supabase) { setErro("Conexão com o Supabase não configurada."); setCarregando(false); return; }
-      const { data: { user }, error: erroAuth } = await supabase.auth.getUser();
-      if (!ativo) return;
-      if (erroAuth || !user) { window.location.replace("/"); return; }
-      const {data: papelAtual}=await supabase.from("empresa_usuarios").select("papel").eq("usuario_id",user.id).limit(1).maybeSingle();
+      const {data:{session},error:erroAuth}=await supabase.auth.getSession();
+      if(!ativo)return;
+      if(erroAuth&&(!erroAuth.status||erroAuth.status>=500||erroAuth.status===429))throw Error("Falha temporária ao verificar a sessão.");
+      if(!session){window.location.replace("/");return;}
+      const user=session.user;
+      const {data: papelAtual,error:erroPapel}=await supabase.from("empresa_usuarios").select("papel").eq("usuario_id",user.id).limit(1).maybeSingle();
+      if(erroPapel)throw Error("Falha temporária ao verificar o vínculo da empresa.");
       if(!papelAtual||!["administrador","vendedor"].includes(papelAtual.papel)){window.location.replace("/");return;}
       const {data: perfilAtual}=await supabase.from("evolux_usuarios_acesso").select("ativo").eq("usuario_id",user.id).maybeSingle();
       if(perfilAtual?.ativo===false){await supabase.auth.signOut({scope:"local"});window.location.replace("/");return;}
-      const funcionarioId=sessionStorage.getItem("evolux_funcionario_validado");
-      const empresaSelecionada=sessionStorage.getItem("evolux_empresa_selecionada");
-      if(!funcionarioId||!empresaSelecionada){window.location.replace("/selecionar-usuario");return;}
+      let empresaSelecionada: string;
       try{
-        const {data:{session}}=await supabase.auth.getSession();
-        if(!session)throw new Error("Sessão expirada");
-        const resposta=await fetchGuia("/api/funcionarios/validar",{
-          headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"
-        });
-        if(resposta.status===401||resposta.status===403){window.location.replace("/selecionar-usuario");return;}
-        if(!resposta.ok)throw new Error("Não foi possível identificar o funcionário.");
-        const dados=await resposta.json();
-        const funcionario=dados.funcionarioId===funcionarioId?dados:null;
-        if(!funcionario||String(dados.empresaId)!==empresaSelecionada){
-          window.location.replace("/selecionar-usuario");return;
-        }
+        const funcionario=await validarOuRestaurarFuncionario(session.access_token);
+        if(!ativo)return;
+        if(!funcionario){window.location.replace("/selecionar-usuario");return;}
+        empresaSelecionada=funcionario.empresaId;
         if(ativo){
           setOperador(funcionario.nome);
           setPerfilFuncionario(funcionario.papel === "administrador" ? "administrador" : "vendedor");
@@ -1495,10 +1540,41 @@ export default function PDV() {
   usePesquisaLocal(consultaProdutosBusca,consultaProdutosAberta,setConsultaProdutosLista);
   const leituraOcupada=useRef(false);
   async function confirmarBuscaVenda(termo:string, direto=false){
-    if(leituraOcupada.current)return;leituraOcupada.current=true;
-    try{const lista=await buscarAgora(termo);const exato=lista.find(x=>String(x.codigo)===termo||x.codigo_barras===termo);const produto=exato||lista[Math.min(selecionado,lista.length-1)];
-      if(produto){if(exato||direto)adicionarProdutoDireto(produto,Number(quantidadePendente));else prepararProduto(produto);}else setErro("Produto não encontrado.");
-    }catch(e){setErro(String(e));}finally{leituraOcupada.current=false;}
+    if (leituraOcupada.current || avisoProdutoRef.current?.open || !supabase || !empresaId) return;
+    leituraOcupada.current = true;
+    setConfirmandoLeitura(true);
+    setErro("");
+    try {
+      const variacao = await identificarVariacaoPdv(supabase, empresaId, termo);
+      if (variacao) {
+        if (!variacao.ativo) {
+          setErro(variacao.descricao + " — Variação ou produto principal inativo.");
+          return;
+        }
+        adicionarProdutoDireto(variacao, Number(quantidadePendente));
+        return;
+      }
+      const lista=await buscarAgora(termo);
+      const exato=lista.find(x=>x.codigo_barras===termo||("ean_consultado" in x&&x.ean_consultado===termo)) ?? lista.find(x=>String(x.codigo)===termo);
+      const produto = exato ?? (/^\d+$/.test(termo) ? undefined : lista[Math.min(selecionado, lista.length - 1)]);
+      if (!produto) {
+        const cadastrados = await pesquisarProdutos(supabase, empresaId, termo, false);
+        const inativo = cadastrados.find(p => !p.ativo && (p.codigo_barras === termo || String(p.codigo) === termo || ("ean_consultado" in p&&p.ean_consultado===termo)));
+        if (inativo) {
+          setErro(inativo.descricao + " — Produto inativo.");
+          return;
+        }
+        setCodigoNaoCadastrado(termo);
+        return;
+      }
+      if (exato || direto) adicionarProdutoDireto(produto, Number(quantidadePendente));
+      else prepararProduto(produto);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Não foi possível consultar o produto. Tente novamente.");
+    } finally {
+      leituraOcupada.current = false;
+      setConfirmandoLeitura(false);
+    }
   }
   const total = carrinho.reduce((s, l) => s + Number(l.produto.preco_venda) * l.quantidade, 0);
   const unidades = carrinho.reduce((s, l) => s + l.quantidade, 0);
@@ -1541,6 +1617,12 @@ export default function PDV() {
     setCartoesConfigurados(atual=>({...atual,[configurandoCartao]:true}));
     setConfigurandoCartao(null);
   }
+  function preencherPagamento(campo:"dinheiro"|"pix"|"debito"|"credito"){
+    if(operacaoEnviada||finalizandoRef.current||vendaConfirmada)return;
+    if(restanteCentavos>0)alterarPagamento(campo,((centavos(pagamentos[campo])+restanteCentavos)/100).toFixed(2).replace(".",","));
+    if(campo==="debito"||campo==="credito")selecionarModalidadeCartao(campo);
+    focarPagamento(campo==="debito"||campo==="credito"?"cartao_"+campo:campo);
+  }
   function focarPagamento(campo:string){window.requestAnimationFrame(()=>pagamentoRefs.current[campo]?.focus());}
   function cancelarClienteCrediario(){setPedirClienteCrediario(false);setBuscaClienteCrediario(false);setModalCliente(false);setCrediario("");setVencimentoCrediario("");focarPagamento("dinheiro");}
   function selecionarCrediario(){if(operacaoEnviada||finalizandoRef.current)return;if(!clienteSelecionado?.id)setPedirClienteCrediario(true);else if(!vencimentoCrediario)abrirParcelamento();}
@@ -1548,12 +1630,14 @@ export default function PDV() {
   function fecharBuscaRapida(){if(buscaClienteCrediario)cancelarClienteCrediario();else setModalCliente(false);}
   function limparPagamentoVenda(){setPedirClienteCrediario(false);setBuscaClienteCrediario(false);setCrediario("");setVencimentoCrediario("");setDescontoPagamento("");setDescontoTipo("valor");setPagamentos({dinheiro:"",pix:"",cartao:"",debito:"",credito:""});setCartoesConfigurados({debito:false,credito:false});setConfigurandoCartao(null);setCartaoModalidade("debito");setCartaoBandeira("visa");setBandeiraDebito("");setBandeiraCredito("");setCartaoParcelas(0);setErroPagamento("");}
   function limparPagamentoTroca(){limparPagamentoVenda();setTrocaErroPagamento("");}
-  function abrirPagamentoTroca(){limparPagamentoTroca();setTrocaPDVFinalizar(true);}
+  function abrirPagamentoTroca(){limparPagamentoTroca();setTrocaValorEntregue(trocaPDVDiferenca<0?Math.abs(trocaPDVDiferenca).toFixed(2).replace(".",","):"");setTrocaDinheiroEntregue(false);setTrocaPDVFinalizar(true);}
   function fecharPagamentoTroca(){if(trocaPDVLock.current||trocaPDVChave.current)return;limparPagamentoTroca();setTrocaPDVFinalizar(false);}
-  function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}if(!operacaoEnviada&&!finalizandoRef.current&&modalOperacao!=="pagamento")limparPagamentoVenda();setModalOperacao("pagamento");}
+  function abrirPagamento(){if(caixaEmConferencia||verificandoConferencia){setErro(avisoConferencia);return;}if(trocaPDVAtiva){abrirPagamentoTroca();return;}if(!operacaoEnviada&&!finalizandoRef.current&&modalOperacao!=="pagamento")limparPagamentoVenda();setModalOperacao("pagamento");focarPagamento("dinheiro");}
   function fecharPagamento(){if(finalizandoRef.current || operacaoEnviada)return;limparPagamentoVenda();setModalOperacao(null);}
   async function confirmarPagamento(){
+    const vendaComGrade = carrinho.some(l => l.produto.produto_principal_id);
     if(parcelar || pedirClienteCrediario || buscaClienteCrediario || pinAcao || finalizandoRef.current || configurandoCartao || vendaConfirmada || !pagamentoValido || !supabase || !empresaId || !turno)return;
+    if (vendaComGrade && centavos(crediario)>0) {setErroPagamento("O crediário ainda não está disponível para vendas com variações.");return;}
     try{if(await verificarConferencia(turno.id)){setErroPagamento(avisoConferencia);return;}}catch(e){setErroPagamento(e instanceof Error?e.message:"Não foi possível verificar o turno.");return;}
     if(!chaveVendaRef.current){setErroPagamento("Controle não reservado.");return;}
     finalizandoRef.current=true;
@@ -1566,17 +1650,17 @@ export default function PDV() {
         p_caixa_turno_id:turno.id,
         p_cliente_id:clienteSelecionado?.id ? String(clienteSelecionado.id) : null,
         p_chave_operacao:chaveVendaRef.current,
-        p_itens:carrinho.map(l=>({produto_id:l.produto.id,quantidade:l.quantidade})),
+        p_itens:carrinho.map(l=>({produto_id:l.produto.produto_principal_id ?? l.produto.id,quantidade:l.quantidade,...(l.produto.produto_principal_id ? {variacao_id:l.produto.id} : {})})),
         p_pagamentos:{dinheiro:centavos(pagamentos.dinheiro)/100,pix:centavos(pagamentos.pix)/100,cartao:0,
           cartoes:{...(centavos(pagamentos.debito)>0?{debito:{valor:centavos(pagamentos.debito)/100,bandeira:bandeiraDebito,parcelas:1}}:{}),
             ...(centavos(pagamentos.credito)>0?{credito:{valor:centavos(pagamentos.credito)/100,bandeira:bandeiraCredito,parcelas:cartaoParcelas}}:{})}},
         p_desconto:descontoCentavos/100
       };
       const autorizacao=estoqueAutorizacao.current?.referencia===chaveVendaRef.current?estoqueAutorizacao.current:null;
-      const normal=centavos(crediario)>0?await (async()=>{const sessionToken=await tokenCrediario();const r=await fetchGuia("/api/crediario",{method:"POST",headers:{Authorization:`Bearer ${sessionToken}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"venda",args,valor:centavos(crediario)/100,vencimento:vencimentoCrediario,parcelas:numeroParcelas})});const d=await r.json();return {data:d.data,error:r.ok?null:{message:d.error,code:d.codigo,details:"",hint:""}};})():await supabase.rpc("evolux_finalizar_venda",args);
+      const normal=centavos(crediario)>0?await (async()=>{const sessionToken=await tokenCrediario();const r=await fetchGuia("/api/crediario",{method:"POST",headers:{Authorization:`Bearer ${sessionToken}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"venda",args,valor:centavos(crediario)/100,vencimento:vencimentoCrediario,parcelas:numeroParcelas})});const d=await r.json();return {data:d.data,error:r.ok?null:{message:d.error,code:d.codigo,details:"",hint:""}};})():await supabase.rpc(vendaComGrade ? "evolux_finalizar_venda_grade" : "evolux_finalizar_venda",args);
       let data=normal.data;
       let error: { message: string; code?: string; details: string; hint: string } | null = normal.error;
-      if(!centavos(crediario) && autorizacao && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
+      if(!vendaComGrade && !centavos(crediario) && autorizacao && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
         const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Sessão expirada.");
         const r=await fetchGuia("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao.id,args})});
         const d=await r.json();if(!r.ok){error={message:d.error||"Falha na venda autorizada",code:d.codigo,details:"",hint:""};}else {data=d.data;error=null;}
@@ -1604,11 +1688,16 @@ export default function PDV() {
       // Falhas de rede ou resposta incerta mantêm a chave e os dados bloqueados,
       // pois a venda pode ter sido registrada mesmo sem resposta ao navegador.
       const codigo = (e as {codigo?:string}|null)?.codigo;
+      if (vendaComGrade && codigo === "PGRST202") {
+        setOperacaoEnviada(false);
+        setErroPagamento("Aplique a migração de venda da Grade Flexível no Supabase para finalizar.");
+        return;
+      }
       const rejeicaoConfirmada = codigo === "P0001";
       if(rejeicaoConfirmada){
         setOperacaoEnviada(false);
         estoqueAutorizacao.current=null;
-        if(/estoque insuficiente/i.test(mensagem)){setErroPagamento(mensagem);void pedirAutorizacao("vender_sem_estoque");return;}
+        if(!vendaComGrade && /estoque insuficiente/i.test(mensagem)){setErroPagamento(mensagem);void pedirAutorizacao("vender_sem_estoque");return;}
         // Preserva a chave e o controle reservado após rejeição confirmada.
         setErroPagamento(mensagem + ". Corrija os itens ou valores e tente novamente.");
       }else{
@@ -1739,6 +1828,10 @@ export default function PDV() {
   }
   function adicionarProdutoDireto(produto:Produto, quantidade:number) {
     if(operacaoEnviada)return;
+    if (produto.produto_principal_id && trocaPDVAtiva) {
+      setErro("A troca com variações ainda não está disponível.");
+      return;
+    }
     if (!Number.isSafeInteger(quantidade) || quantidade < 1 || quantidade > 99999) {
       setErro("Informe uma quantidade inteira entre 1 e 99999.");
       quantidadeRef.current?.focus();
@@ -1801,18 +1894,22 @@ export default function PDV() {
   const trocaRestante=Math.max(0,trocaAReceber-trocaRecebido);
   const trocaTroco=Math.min(centavos(pagamentos.dinheiro),Math.max(0,trocaRecebido-trocaAReceber));
 
-  const trocaPDVPodeConfirmar=!!turno&&(!!trocaPDVVenda||trocaPDVSemVenda)&&!!trocaPDVItem&&trocaPDVDiferenca>=0&&trocaDescontoValido&&trocaPagamentoValido&&trocaRestante===0&&trocaNaoDinheiro<=trocaAReceber&&centavos(pagamentos.debito)===0&&centavos(pagamentos.credito)===0&&!caixaEmConferencia&&!verificandoConferencia;
+  const devolucaoCalculada=Math.max(0,Math.round(-trocaPDVDiferenca*100));
+  const devolucaoInformada=centavos(trocaValorEntregue);
+  const devolucaoMaxima=Math.ceil(devolucaoCalculada/100)*100;
+  const reembolsoValido=trocaDinheiroEntregue&&devolucaoInformada>=devolucaoCalculada&&devolucaoInformada<=devolucaoMaxima;
+  const trocaPDVPodeConfirmar=!!turno&&(!!trocaPDVVenda||trocaPDVSemVenda)&&!!trocaPDVItem&&(trocaPDVDiferenca<0?reembolsoValido:trocaDescontoValido&&trocaPagamentoValido&&trocaRestante===0&&trocaNaoDinheiro<=trocaAReceber&&centavos(pagamentos.debito)===0&&centavos(pagamentos.credito)===0)&&!caixaEmConferencia&&!verificandoConferencia;
   async function confirmarTrocaPDV(){
     if(!trocaPDVPodeConfirmar||!supabase||!turno||(!trocaPDVVenda&&!trocaPDVSemVenda)||!trocaPDVItem||trocaPDVLock.current||trocaPDVChave.current)return;
     trocaPDVLock.current=true;setTrocaPDVOcupada(true);setTrocaErroPagamento("");
     try{
       if(await verificarConferencia(turno.id))throw new Error(avisoConferencia);
       trocaPDVChave.current=crypto.randomUUID();
-      const {data,error}=await supabase.rpc("evolux_executar_troca_pdv",{p_venda_id:trocaPDVSemVenda?null:String(trocaPDVVenda?.id),p_devolvidos:[{...(trocaPDVSemVenda?{produto_id:String(trocaPDVItem.produto_id)}:{venda_item_id:String(trocaPDVItem.id)}),quantidade:Number(trocaPDVQtd.replace(",",".")),condicao:trocaPDVCondicao}],p_novos:carrinho.map(l=>({produto_id:l.produto.id,quantidade:l.quantidade})),p_motivo:"Troca de mercadoria pelo PDV",p_caixa_turno_id:turno.id,p_chave_operacao:trocaPDVChave.current,p_desconto:trocaDescontoCentavos/100,p_pagamentos:[{forma:"dinheiro",valor:(centavos(pagamentos.dinheiro)-trocaTroco)/100},{forma:"pix",valor:centavos(pagamentos.pix)/100}].filter(p=>p.valor>0)});
+      const {data,error}=await supabase.rpc("evolux_executar_troca_pdv",{p_venda_id:trocaPDVSemVenda?null:String(trocaPDVVenda?.id),p_devolvidos:[{...(trocaPDVSemVenda?{produto_id:String(trocaPDVItem.produto_id)}:{venda_item_id:String(trocaPDVItem.id)}),quantidade:Number(trocaPDVQtd.replace(",",".")),condicao:trocaPDVCondicao}],p_novos:carrinho.map(l=>({produto_id:l.produto.id,quantidade:l.quantidade})),p_motivo:"Troca de mercadoria pelo PDV",p_caixa_turno_id:turno.id,p_chave_operacao:trocaPDVChave.current,p_desconto:trocaPDVDiferenca<0?0:trocaDescontoCentavos/100,p_destino:trocaPDVDiferenca<0?"reembolso":null,p_forma:trocaPDVDiferenca<0?"dinheiro":null,p_pagamentos:trocaPDVDiferenca<0?[{forma:"dinheiro",valor:devolucaoInformada/100}]:[{forma:"dinheiro",valor:(centavos(pagamentos.dinheiro)-trocaTroco)/100},{forma:"pix",valor:centavos(pagamentos.pix)/100}].filter(p=>p.valor>0)});
       if(error){if(error.code==="P0001")trocaPDVChave.current=null;throw new Error(error.message);}
       if(!data?.sucesso)throw new Error("Resultado incerto. Consulte o administrador antes de repetir.");
       trocaPDVChave.current=null;limparPagamentoTroca();setTrocaPDVFinalizar(false);setTrocaPDVAtiva(false);setTrocaPDVItem(null);setTrocaPDVVenda(null);setCarrinho([]);setTelaVenda(false);
-      window.alert("Troca registrada: "+String(data.troca_id));
+      window.alert("Troca registrada: "+String(data.troca_id)+(trocaPDVDiferenca<0?" · Reembolso em dinheiro: "+dinheiroCentavos(devolucaoInformada):""));
       void atualizarProdutosUsados();
     }catch(e){setTrocaErroPagamento((e instanceof Error?e.message:"Falha na troca")+(trocaPDVChave.current?" — Consulte o administrador antes de repetir.":""));}
     finally{trocaPDVLock.current=false;setTrocaPDVOcupada(false);}
@@ -1826,7 +1923,7 @@ export default function PDV() {
     </div>
   </main>;
 
-  if(receberCrediario&&turno) return <Crediario independente fechar={()=>setReceberCrediario(false)} token={tokenCrediario} turno={turno.id}/>;
+  const modalCaixaAberto = Boolean(movCaixaTipo || cancelamentoAberto || (perfilFuncionario === "administrador" && historicoAberto) || (receberCrediario && turno));
 
   if (!telaVenda) return <main className="ev-caixa-livre">
     {erroCaixa && !abertura && <div role="alert" className="ev-caixa-erro">{erroCaixa}</div>}
@@ -1855,32 +1952,32 @@ export default function PDV() {
       </section>
     </div>}
 
-    <header className="ev-novo-topo">
+    <header className="ev-novo-topo" inert={modalCaixaAberto}>
       <div className="ev-novo-marca"><div className="ev-novo-simbolo">E</div><div><strong>EVOLU<span>X</span></strong><small>GESTÃO EMPRESARIAL • PDV</small></div></div>
-      <div className="ev-novo-turno"><button type="button" onClick={()=>{if(!supabase){alert("Conexão com o Supabase indisponível.");return;}void supabase.auth.getSession().then(({data})=>fetchGuia('/api/funcionarios/validar',{method:'DELETE',headers:{Authorization:`Bearer ${data.session?.access_token||''}`}})).then(r=>{if(!r.ok)throw Error('Falha ao encerrar sessão');limparSessaoGuia();window.location.assign('/selecionar-usuario')}).catch(()=>alert('Não foi possível trocar o usuário. Tente novamente.'))}} style={{background:"#fff",color:"#102c58",border:"1px solid #cbd9e9",borderRadius:9,padding:"9px 12px",fontWeight:700,cursor:"pointer"}}>Trocar usuário</button>{perfilFuncionario==="administrador"&&<button type="button" className="ev-novo-sair ev-novo-sair-topo" onClick={sairPDV} aria-label="Sair do PDV e voltar ao painel"><span aria-hidden="true">↪</span> Sair do PDV <kbd>Esc</kbd></button>}<span className="ev-novo-status"><i/> {turno ? "Caixa aberto" : "Caixa não iniciado"}</span><span>Terminal 01 • {turno ? `Turno ${String(turno.numero).padStart(2,"0")}` : "Sem turno"} • {operador}</span><RelogioPDV/></div>
+      <div className="ev-novo-turno"><button type="button" className="ev-pdv-topo-acao" onClick={()=>{if(!supabase){alert("Conexão com o Supabase indisponível.");return;}void supabase.auth.getSession().then(({data})=>fetchGuia('/api/funcionarios/validar',{method:'DELETE',headers:{Authorization:`Bearer ${data.session?.access_token||''}`}})).then(r=>{if(!r.ok)throw Error('Falha ao encerrar sessão');limparSessaoGuia();window.location.assign('/selecionar-usuario')}).catch(()=>alert('Não foi possível trocar o usuário. Tente novamente.'))}} style={{background:"#fff",color:"#102c58",border:"1px solid #cbd9e9",borderRadius:9,padding:"9px 12px",fontWeight:700,cursor:"pointer"}}>Trocar usuário</button>{perfilFuncionario==="administrador"&&<button type="button" className="ev-novo-sair ev-novo-sair-topo ev-pdv-topo-acao" onClick={sairPDV} aria-label="Sair do PDV e voltar ao painel"><span aria-hidden="true"><IconePdv nome="sair" /></span> Sair do PDV <kbd>Esc</kbd></button>}<span className="ev-novo-status"><i/> {turno ? "Caixa aberto" : "Caixa não iniciado"}</span><span>Terminal 01 • {turno ? `Turno ${String(turno.numero).padStart(2,"0")}` : "Sem turno"} • {operador}</span><RelogioPDV/></div>
     </header>
-    <div className="ev-novo-conteudo ev-m2-conteudo">
+    <div className="ev-novo-conteudo ev-m2-conteudo" inert={modalCaixaAberto}>
       <section className="ev-m2-hero" aria-label="Resumo do caixa">
-        <div className="ev-m2-hero-title"><span className="ev-m2-hero-icon" aria-hidden="true">▣</span><div><small>PAINEL DO OPERADOR</small><h1>Caixa Livre</h1><p>{dataExtenso}</p></div></div>
+        <div className="ev-m2-hero-title"><span className="ev-m2-hero-icon" aria-hidden="true"><IconePdv nome="caixa" /></span><div><small>PAINEL DO OPERADOR</small><h1>Caixa Livre</h1><p>{dataExtenso}</p></div></div>
         <div className="ev-m2-metrics">
-          <div className="ev-m2-metric"><span aria-hidden="true">♙</span><div><small>Operador</small><strong>{operador}</strong></div></div>
-          <div className="ev-m2-metric"><span aria-hidden="true">▱</span><div><small>Turno</small><strong>{turno?`Nº ${turno.numero}`:"Não aberto"}</strong></div></div>
-          <div className="ev-m2-metric"><span aria-hidden="true">▦</span><div><small>Data</small><strong>{dataAtual||"—"}</strong></div></div>
-          <div className="ev-m2-metric"><span aria-hidden="true">◷</span><div><small>Situação</small><strong>{turno?(verificandoConferencia?"Verificando...":caixaEmConferencia?"Em conferência":"Caixa aberto"):"Caixa fechado"}</strong></div></div>
+          <div className="ev-m2-metric"><span aria-hidden="true"><IconePdv nome="operador" /></span><div><small>Operador</small><strong>{operador}</strong></div></div>
+          <div className="ev-m2-metric"><span aria-hidden="true"><IconePdv nome="turno" /></span><div><small>Turno</small><strong>{turno?`Nº ${turno.numero}`:"Não aberto"}</strong></div></div>
+          <div className="ev-m2-metric"><span aria-hidden="true"><IconePdv nome="data" /></span><div><small>Data</small><strong>{dataAtual||"—"}</strong></div></div>
+          <div className="ev-m2-metric"><span aria-hidden="true"><IconePdv nome="relogio" /></span><div><small>Situação</small><strong>{turno?(verificandoConferencia?"Verificando...":caixaEmConferencia?"Em conferência":"Caixa aberto"):"Caixa fechado"}</strong></div></div>
         </div>
       </section>
       
-      {turno&&avisoLiberacao&&<p role="status" style={{padding:"10px 16px",borderRadius:10,background:"#e5f6eb",color:"#087443",fontWeight:600,margin:"8px 0"}}>{avisoLiberacao}</p>}
+      {avisoLiberacao&&<p role="status" style={{padding:"10px 16px",borderRadius:10,background:"#e5f6eb",color:"#087443",fontWeight:600,margin:"8px 0"}}>{avisoLiberacao}</p>}
       {turno&&(caixaEmConferencia||verificandoConferencia)&&<p role="alert" style={{padding:"15px 20px",borderRadius:12,background:"#fff0f0",color:"#a31d1d",fontWeight:700,margin:"16px 0"}}>{verificandoConferencia?"Verificando a situação do caixa. Aguarde...":avisoConferencia}</p>}
       <section className="ev-m2-top-actions" aria-label="Operações principais">
-          <button type="button" className="ev-novo-iniciar ev-m2-action" disabled={processandoCaixa||!!abertura||caixaEmConferencia||verificandoConferencia} onClick={()=>void iniciarVenda()}><span className="ev-novo-carrinho ev-m2-action-icon" aria-hidden="true">🛒</span><span className="ev-m2-action-copy"><strong>INICIAR VENDA</strong><small>Comece um atendimento no caixa</small></span><kbd>F2</kbd></button>
-          <button type="button" className="ev-m2-action ev-m2-consulta" onClick={()=>void abrirConsultaProdutos()}><span className="ev-m2-action-icon" aria-hidden="true">⌕</span><span className="ev-m2-action-copy"><strong>CONSULTAR PRODUTOS</strong><small>Consultar preço de venda e estoque disponível</small></span><kbd>F4</kbd></button>
-        {turno?<button type="button" className="ev-m2-action ev-m2-fechar" disabled={fechamentoCarregando||fechamentoEnviando} onClick={()=>void abrirFechamento()} title="Fechar caixa (F10)"><span className="ev-m2-action-icon" aria-hidden="true">▣</span><span className="ev-m2-action-copy"><strong>FECHAR CAIXA</strong><small>Contagem cega do turno {turno.numero} e envio à supervisão</small></span><kbd>F10</kbd></button>:<button type="button" className="ev-m2-action ev-m2-abrir" disabled={processandoCaixa||!!abertura||caixaEmConferencia||verificandoConferencia} onClick={()=>void iniciarVenda()}><span className="ev-m2-action-icon" aria-hidden="true">▣</span><span className="ev-m2-action-copy"><strong>ABRIR CAIXA</strong><small>Informe o saldo inicial para começar o turno</small></span><kbd>↵</kbd></button>}
+          <button type="button" className="ev-novo-iniciar ev-m2-action" disabled={processandoCaixa||!!abertura||caixaEmConferencia||verificandoConferencia} onClick={()=>void iniciarVenda()}><span className="ev-m2-action-icon" aria-hidden="true"><IconePdv nome="venda" /></span><span className="ev-m2-action-copy"><strong>INICIAR VENDA</strong><small>Comece um atendimento no caixa</small></span><kbd>F2</kbd></button>
+          <button type="button" className="ev-m2-action ev-m2-consulta" onClick={()=>void abrirConsultaProdutos()}><span className="ev-m2-action-icon" aria-hidden="true"><IconePdv nome="busca" /></span><span className="ev-m2-action-copy"><strong>CONSULTAR PRODUTOS</strong><small>Consultar preço de venda e estoque disponível</small></span><kbd>F4</kbd></button>
+        {turno?<button type="button" className="ev-m2-action ev-m2-fechar" disabled={fechamentoCarregando||fechamentoEnviando} onClick={()=>void abrirFechamento()} title="Fechar caixa (F10)"><span className="ev-m2-action-icon" aria-hidden="true"><IconePdv nome="fecharCaixa" /></span><span className="ev-m2-action-copy"><strong>FECHAR CAIXA</strong><small>Contagem cega do turno {turno.numero} e envio à supervisão</small></span><kbd>F10</kbd></button>:<button type="button" className="ev-m2-action ev-m2-abrir" disabled={processandoCaixa||!!abertura||caixaEmConferencia||verificandoConferencia} onClick={()=>void iniciarVenda()}><span className="ev-m2-action-icon" aria-hidden="true"><IconePdv nome="caixa" /></span><span className="ev-m2-action-copy"><strong>ABRIR CAIXA</strong><small>Informe o saldo inicial para começar o turno</small></span><kbd>↵</kbd></button>}
       </section>
       <div className="ev-novo-grid ev-m2-grid">
         <section className="ev-novo-principal">
           <div className="ev-novo-card ev-novo-operador">
-            <div className="ev-novo-card-titulo"><span>⚙</span><div><strong>Preparar atendimento</strong><small>Configure a venda e identifique o cliente.</small></div></div>
+            <div className="ev-novo-card-titulo"><span><IconePdv nome="preparo" /></span><div><strong>Preparar atendimento</strong><small>Configure a venda e identifique o cliente.</small></div></div>
             <div className="ev-novo-campos">
               <label>Modo de lançamento <small>F11</small><select id="ev-modo-inicial" value={modo} onChange={e=>setModo(e.target.value)}><option>1 - VENDA</option></select></label>
               <label>Operador <small>F12</small><select id="ev-operador-inicial" value={operador} disabled><option value={operador}>{operador}</option></select></label>
@@ -1888,29 +1985,35 @@ export default function PDV() {
             <label className="ev-novo-busca">Buscar cliente <small>F3 • CPF/CNPJ, código ou telefone</small><div><input id="ev-cliente-inicial" value={clienteBusca} onChange={e=>setClienteBusca(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void iniciarVenda()}}} placeholder="Informe o cliente ou deixe em branco"/><button type="button" onClick={()=>void iniciarVenda()} title="Iniciar venda">Continuar →</button></div></label>
           </div>
         </section>
-        <section className="ev-novo-lateral"><div className="ev-novo-secao"><div className="ev-m2-side-heading"><span aria-hidden="true">▱</span><div><h2>Gestão do Caixa</h2><p>Operações e consultas do turno</p></div></div></div><div className="ev-novo-acoes">
-          <button type="button" onClick={()=>{if(!turno||caixaEmConferencia||verificandoConferencia){setErroCaixa("Abra um turno disponível para receber crediário.");return;}setReceberCrediario(true);}}><span className="ev-novo-icone">$</span><span><strong>Receber Crediário</strong><small>Consultar e receber parcelas</small></span></button>{perfilFuncionario==="administrador"&&<button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone">▤</span><span><strong>Consulta de vendas</strong><small>Consultar turno e vendas do dia</small></span><em>Consultar →</em></button>}
-          <button type="button" onClick={abrirCancelamentos} title="Localizar venda para cancelamento"><span className="ev-novo-icone">⇄</span><span><strong>Cancelamento de venda</strong><small>Localizar venda original</small></span><em>Acessar →</em></button>
+        <section className="ev-novo-lateral"><div className="ev-novo-secao"><div className="ev-m2-side-heading"><span aria-hidden="true"><IconePdv nome="caixa" /></span><div><h2>Gestão do Caixa</h2><p>Operações e consultas do turno</p></div></div></div><div className="ev-novo-acoes">
+          <button type="button" onClick={abrirCancelamentos} title="Localizar venda para cancelamento"><span className="ev-novo-icone"><IconePdv nome="cancelamento" /></span><span><strong>Cancelamento de venda</strong><small>Localizar venda original</small></span></button>
+          {turno&&<button type="button" onClick={()=>abrirMovCaixa("cancelar_abertura")}><span className="ev-novo-icone"><IconePdv nome="cancelamento" /></span><span><strong>Cancelar abertura</strong><small>Para turnos sem movimentação</small></span></button>}
+          {perfilFuncionario==="administrador"&&<button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone"><IconePdv nome="lista" /></span><span><strong>Consulta de vendas</strong><small>Consultar turno e vendas do dia</small></span></button>}
+          <button type="button" onClick={()=>{if(!turno||caixaEmConferencia||verificandoConferencia){setErroCaixa("Abra um turno disponível para receber crediário.");return;}setReceberCrediario(true);}}><span className="ev-novo-icone"><IconePdv nome="crediario" /></span><span><strong>Crediário</strong><small>Consultar e receber parcelas</small></span></button>
     {empresaId&&usuarioId&&<RelatoriosConferencia turnoId={turno?.id||""} />}
-          <button type="button" onClick={()=>abrirMovCaixa("sangria")} title="Retirar dinheiro da gaveta"><span className="ev-novo-icone">−</span><span><strong>Sangria</strong><small>Retirada de dinheiro do turno</small></span><em>Registrar →</em></button>
-          <button type="button" onClick={()=>abrirMovCaixa("suprimento")} title="Adicionar dinheiro à gaveta"><span className="ev-novo-icone">+</span><span><strong>Suprimento</strong><small>Entrada de dinheiro no turno</small></span><em>Registrar →</em></button>
+          <button type="button" onClick={()=>abrirMovCaixa("sangria")} title="Retirar dinheiro da gaveta"><span className="ev-novo-icone"><IconePdv nome="sangria" /></span><span><strong>Sangria</strong><small>Retirada de dinheiro do turno</small></span></button>
+          <button type="button" onClick={()=>abrirMovCaixa("suprimento")} title="Adicionar dinheiro à gaveta"><span className="ev-novo-icone"><IconePdv nome="suprimento" /></span><span><strong>Suprimento</strong><small>Entrada de dinheiro no turno</small></span></button>
         </div></section>
       </div>
-      <section className="ev-m2-end-turn"><p className="ev-novo-dica ev-m2-notice"><span aria-hidden="true">ⓘ</span> O fechamento exige contagem cega e aprovação do supervisor. Sair do PDV não encerra o turno.</p></section>
+
     </div>
-    {movCaixaTipo&&<div className="ev-hist-fundo"><section className="ev-hist-modal" role="dialog" aria-modal="true" aria-label="Movimentação de caixa">
-      <header className="ev-hist-topo"><div><small>EVOLUX • GESTÃO DO CAIXA</small><h2>{movCaixaTipo==="sangria"?"Sangria de Caixa":"Suprimento de Caixa"}</h2></div><button type="button" disabled={movCaixaSalvando} onClick={()=>setMovCaixaTipo(null)}>✕ Fechar</button></header>
-      <form className="ev-hist-corpo" onSubmit={e=>{e.preventDefault();void salvarMovCaixa()}} style={{padding:24}}>
-        <p>Turno nº {turno?.numero||"—"} • {operador}</p>
-        <label style={{display:"block",marginBottom:14}}>Valor (R$)<NumericInput decimalSeparator="," autoFocus inputMode="decimal" placeholder="0,00" value={movCaixaValor} onChange={e=>{setMovCaixaValor(e.target.value);movCaixaChave.current=null}} disabled={movCaixaSalvando} style={{display:"block",width:"100%",padding:12,marginTop:7,border:"1px solid #c7d5e5",borderRadius:8}}/></label>
-        <label style={{display:"block",marginBottom:14}}>Motivo<input placeholder="Descreva a movimentação" maxLength={500} value={movCaixaMotivo} onChange={e=>{setMovCaixaMotivo(e.target.value);movCaixaChave.current=null}} disabled={movCaixaSalvando} style={{display:"block",width:"100%",padding:12,marginTop:7,border:"1px solid #c7d5e5",borderRadius:8}}/></label>
+    {receberCrediario && turno && <Crediario noPdv fechar={()=>setReceberCrediario(false)} token={tokenCrediario} turno={turno.id} />}
+    {movCaixaTipo&&<div className="ev-caixa-modal-fundo ev-hist-fundo"><section className="ev-caixa-modal ev-caixa-modal-compacto ev-hist-modal" role="dialog" aria-modal="true" aria-labelledby="ev-caixa-mov-titulo">
+      <CabecalhoModalCaixa id="ev-caixa-mov-titulo" titulo={movCaixaTipo==="cancelar_abertura" ? "Cancelar abertura" : movCaixaTipo==="sangria" ? "Sangria de Caixa" : "Suprimento de Caixa"} fechar={()=>setMovCaixaTipo(null)} desabilitado={movCaixaSalvando} />
+      <form className="ev-caixa-modal-corpo ev-caixa-modal-movimento" onSubmit={e=>{e.preventDefault();void salvarMovCaixa()}}>
+        <p className="ev-caixa-modal-contexto">Turno nº {turno?.numero||"—"} · {operador}</p>
+        {movCaixaTipo!=="cancelar_abertura"&&<label>Valor (R$)<NumericInput decimalSeparator="," autoFocus inputMode="decimal" placeholder="0,00" value={movCaixaValor} onChange={e=>{setMovCaixaValor(e.target.value);movCaixaChave.current=null}} disabled={movCaixaSalvando}/></label>}
+        <label>Motivo<input placeholder="Descreva a movimentação" maxLength={500} value={movCaixaMotivo} onChange={e=>{setMovCaixaMotivo(e.target.value);movCaixaChave.current=null}} disabled={movCaixaSalvando}/></label>
         {movCaixaErro&&<p role="alert" style={{color:"#b42318"}}>{movCaixaErro}</p>}
-        <button type="submit" disabled={movCaixaSalvando} style={{background:"#174780",color:"white",padding:"12px 20px",border:0,borderRadius:8,cursor:"pointer"}}>{movCaixaSalvando?"Registrando...":"Confirmar movimentação"}</button>
+        <div className="ev-caixa-modal-acoes">
+          <button type="button" className="ev-caixa-modal-secundario" disabled={movCaixaSalvando} onClick={()=>setMovCaixaTipo(null)}>Cancelar</button>
+          <button type="submit" className={movCaixaTipo==="sangria"?"ev-caixa-modal-principal ev-saida-dinheiro":"ev-caixa-modal-principal"} disabled={movCaixaSalvando}>{movCaixaSalvando?"Registrando...":movCaixaTipo==="cancelar_abertura"?"Confirmar cancelamento":movCaixaTipo==="sangria"?"Confirmar sangria":"Confirmar suprimento"}</button>
+        </div>
       </form>
     </section></div>}
-    {cancelamentoAberto&&<div className="ev-hist-fundo" role="presentation"><section className="ev-hist-modal" role="dialog" aria-modal="true" aria-label="Cancelamentos, trocas e devoluções">
-      <header className="ev-hist-topo"><div><small>EVOLUX • GESTÃO DO CAIXA</small><h2>Cancelamento de venda</h2></div><button type="button" disabled={cancelamentoSalvando||trocaSalvando} onClick={fecharCancelamentos}>✕ Fechar</button></header>
-      <div className="ev-hist-corpo ev-canc-corpo">
+    {cancelamentoAberto&&<div className="ev-caixa-modal-fundo ev-hist-fundo" role="presentation"><section className="ev-caixa-modal ev-hist-modal" role="dialog" aria-modal="true" aria-labelledby="ev-caixa-cancelamento-titulo">
+      <CabecalhoModalCaixa id="ev-caixa-cancelamento-titulo" focarAcao titulo="Cancelamento de venda" fechar={fecharCancelamentos} desabilitado={cancelamentoSalvando||trocaSalvando} />
+      <div className="ev-hist-corpo ev-canc-corpo ev-caixa-modal-corpo">
         <div className="ev-canc-opcoes" style={{display:"none"}}><button type="button" className={`ev-canc-opcao ${operacaoTroca==="cancelamento"?"ativa":""}`} onClick={()=>{setOperacaoTroca("cancelamento");setCancelamentoVenda(null);resetarTroca();}} disabled={cancelamentoSalvando||trocaSalvando}><strong>Cancelar venda</strong><small>Devolução total ao estoque</small></button><button type="button" className={`ev-canc-opcao ${operacaoTroca==="troca"?"ativa":""}`} onClick={()=>{setOperacaoTroca("troca");setCancelamentoVenda(null);resetarTroca();}} disabled={cancelamentoSalvando||trocaSalvando}><strong>Troca</strong><small>Com produto novo ou devolução parcial</small></button><div className="ev-canc-opcao"><strong>Devolução parcial</strong><small>Use Troca sem adicionar novo produto</small></div></div>
         <form className="ev-canc-filtros" onSubmit={e=>{e.preventDefault();void localizarVendaCancelamento();}}>
           <div className="ev-canc-grade">
@@ -1919,7 +2022,7 @@ export default function PDV() {
             <label>Turno<select value={cancelamentoTurno} onChange={e=>setCancelamentoTurno(e.target.value)} disabled={cancelamentoCarregando||cancelamentoSalvando}><option value="">Todos os turnos</option>{cancelamentoTurnosFiltrados.map(t=><option key={String(t.id)} value={String(t.id)}>Turno {String(t.numero||"—")}</option>)}</select></label>
             <label>Número do recibo (opcional)<input inputMode="numeric" value={cancelamentoBusca} onChange={e=>setCancelamentoBusca(e.target.value)} placeholder="Ex.: 3" disabled={cancelamentoCarregando||cancelamentoSalvando}/></label>
           </div>
-          <div className="ev-canc-buscar-acoes"><button type="submit" disabled={cancelamentoCarregando||cancelamentoSalvando}>{cancelamentoCarregando?"Buscando...":"Buscar vendas"}</button></div>
+          <div className="ev-canc-buscar-acoes ev-caixa-modal-acoes"><button type="submit" className="ev-caixa-modal-principal" disabled={cancelamentoCarregando||cancelamentoSalvando}>{cancelamentoCarregando?"Buscando...":"Buscar vendas"}</button></div>
         </form>
         {cancelamentoPesquisado&&!cancelamentoVenda&&<div className="ev-canc-listagem">
           <h3>Resultados da consulta ({cancelamentoResultados.length})</h3>
@@ -1948,28 +2051,29 @@ export default function PDV() {
           </div></section></div>}
       </div>
     </section></div>}
-    {perfilFuncionario==="administrador"&&historicoAberto&&<div className="ev-hist-fundo" role="presentation"><section className="ev-hist-modal ev-hist-compacto" role="dialog" aria-modal="true" aria-label="Consulta de vendas">
-      <header className="ev-hist-topo"><div><h2>{historicoDetalhe?`${historicoDetalhe.operacao==='troca'?'Troca':'Venda'} #${historicoNumero(historicoDetalhe)}`:"Consulta de vendas"}</h2></div><button type="button" onClick={()=>historicoDetalhe?setHistoricoDetalhe(null):setHistoricoAberto(false)} aria-label="Voltar ou fechar">{historicoDetalhe?"← Voltar":"✕"}</button></header>
-      {historicoDetalhe ? <div className="ev-hist-corpo">
+    {perfilFuncionario==="administrador"&&historicoAberto&&<div className="ev-caixa-modal-fundo ev-hist-fundo" role="presentation"><section className="ev-caixa-modal ev-hist-modal ev-hist-compacto" role="dialog" aria-modal="true" aria-labelledby="ev-caixa-consulta-titulo">
+      <CabecalhoModalCaixa id="ev-caixa-consulta-titulo" focarAcao titulo={historicoDetalhe?`${historicoDetalhe.operacao==='troca'?'Troca':'Venda'} #${historicoNumero(historicoDetalhe)}`:"Consulta de vendas"}
+        fechar={()=>setHistoricoAberto(false)} voltar={historicoDetalhe ? ()=>setHistoricoDetalhe(null) : undefined} />
+      {historicoDetalhe ? <div className="ev-hist-corpo ev-caixa-modal-corpo">
         <div className="ev-hist-resumo"><div><small>Data e hora</small><strong>{historicoHorario(historicoDetalhe)}</strong></div><div><small>Total</small><strong>{dinheiro(historicoValor(historicoDetalhe,"total","valor_total"))}</strong></div><div><small>Recibo</small><strong>#{historicoNumero(historicoDetalhe)}</strong></div></div>
         {historicoDetalheCarregando&&<p>Consultando itens e pagamentos...</p>}
         {historicoDetalheErro&&<p role="alert" className="ev-hist-erro">{historicoDetalheErro}</p>}
         {!historicoDetalheCarregando&&!historicoDetalheErro&&<><h3>{historicoDetalhe.operacao==='troca'?'Produtos da troca':'Produtos vendidos'}</h3><div className="ev-hist-lista">{historicoItens.map((item,i)=><div className="ev-hist-item" key={String(item.id||i)}><strong>{String(item.descricao_exibicao||"Produto")}</strong><span>{historicoValor(item,"quantidade","qtd")} × {dinheiro(historicoValor(item,"preco_unitario","preco_venda","preco"))} = {dinheiro(historicoValor(item,"subtotal","total","valor_total")||historicoValor(item,"quantidade","qtd")*historicoValor(item,"preco_unitario","preco_venda","preco"))}</span></div>)}{!historicoItens.length&&<p>Nenhum item disponível para esta venda.</p>}</div><h3>Resumo financeiro</h3>{historicoDetalhe.operacao==='troca'&&<p>Motivo: {String(historicoDetalhe.motivo||'')} · Devolvido: {dinheiro(Number(historicoDetalhe.valor_devolvido))} · Novos: {dinheiro(Number(historicoDetalhe.valor_novos_produtos))}</p>}<div className="ev-hist-lista"><div className="ev-hist-pag"><span>Subtotal dos produtos</span><strong>{dinheiro(historicoValor(historicoDetalhe,"subtotal","valor_subtotal"))}</strong></div>{historicoValor(historicoDetalhe,"desconto","valor_desconto")>0&&<div className="ev-hist-pag"><span>Desconto concedido</span><strong style={{color:"#b42332"}}>− {dinheiro(historicoValor(historicoDetalhe,"desconto","valor_desconto"))}</strong></div>}<div className="ev-hist-pag"><strong>Total da venda</strong><strong>{dinheiro(historicoValor(historicoDetalhe,"total","valor_total"))}</strong></div></div><h3>Formas de pagamento</h3><div className="ev-hist-lista">{historicoPagamentos.map((pag,i)=><div className="ev-hist-pag" key={String(pag.id||i)}><span>{String(historicoCampo(pag,"forma","forma_pagamento","tipo","metodo")||"Pagamento")}</span><strong>{dinheiro(historicoValor(pag,"valor","valor_pago","total"))}</strong></div>)}{!historicoPagamentos.length&&<p>Nenhum pagamento disponível.</p>}</div></>}
         <p className="ev-hist-aviso">Os pagamentos podem ser corrigidos com justificativa e auditoria. Reimpressão e devoluções serão habilitadas nas próximas etapas.</p>
-      </div> : <div className="ev-hist-corpo ev-hist-consulta">
+      </div> : <div className="ev-hist-corpo ev-hist-consulta ev-caixa-modal-corpo">
         <div className="ev-hist-filtros"><div className="ev-hist-abas"><button type="button" className={historicoPeriodo==="turno"?"ativo":""} onClick={()=>setHistoricoPeriodo("turno")}>Turno atual</button><button type="button" className={historicoPeriodo==="hoje"?"ativo":""} onClick={()=>setHistoricoPeriodo("hoje")} title="Hoje (todos os turnos)">Hoje</button><button type="button" className={historicoPeriodo==="canceladas"?"ativo":""} onClick={()=>setHistoricoPeriodo("canceladas")}>Canceladas</button><button type="button" className={historicoPeriodo==="trocas"?"ativo":""} onClick={()=>setHistoricoPeriodo("trocas")}>Trocas</button></div><input aria-label="Buscar número da venda" value={historicoBusca} onChange={e=>setHistoricoBusca(e.target.value)} placeholder="Pesquisar número do recibo"/><button type="button" onClick={()=>void carregarHistorico()} disabled={historicoCarregando}>↻ Atualizar</button></div>
 
-        {historicoPeriodo!=="canceladas"&&!fechamentoAberto&&!caixaEmConferencia&&<>
+        {perfilFuncionario==="administrador"&&historicoPeriodo!=="canceladas"&&!fechamentoAberto&&!caixaEmConferencia&&<>
           <div className="ev-hist-resumo ev-hist-formas" style={{gridTemplateColumns:"repeat(4,minmax(0,1fr))"}}>
             {([['dinheiro','Dinheiro','#078443'],['pix','PIX','#089B91'],['debito','Débito','#0866D9'],['credito','Crédito','#7654C4']] as const).map(([chave,rotulo,cor])=><div key={chave} style={{borderTop:`3px solid ${cor}`,minWidth:0}}><small style={{color:cor}}>{rotulo}</small><strong>{historicoCarregando||historicoPagamentosErro?"—":dinheiro(historicoTotaisForma[chave]/100)}</strong></div>)}
           </div>
           {!historicoCarregando&&!historicoPagamentosErro&&(historicoTotaisForma.cartao!==0||historicoTotaisForma.outros!==0||historicoSemPagamento)&&<p className="ev-hist-aviso">Totais por forma de pagamento incompletos. {historicoTotaisForma.cartao!==0&&`Cartão sem modalidade: ${dinheiro(historicoTotaisForma.cartao/100)}. `}{historicoTotaisForma.outros!==0&&`Outras formas: ${dinheiro(historicoTotaisForma.outros/100)}. `}{historicoSemPagamento&&"Existem operações sem pagamentos disponíveis."}</p>}
         </>}
-        <div className="ev-hist-total"><span>{historicoFiltrado.length} operações</span><span>Total recebido: <strong>{dinheiro(historicoTotal)}</strong></span></div>
+        <div className="ev-hist-total"><span>{historicoFiltrado.length} operações</span>{perfilFuncionario==="administrador"&&<span>Total recebido: <strong>{dinheiro(historicoTotal)}</strong></span>}</div>
         {historicoErro&&<p className="ev-hist-erro" role="alert">{historicoErro}</p>}
         {historicoPagamentosErro&&<p className="ev-hist-erro" role="alert">{historicoPagamentosErro}</p>}
         {historicoImpressaoErro&&<p className="ev-hist-erro" role="alert">Reimpressão: {historicoImpressaoErro}</p>}
-        {historicoCarregando?<p>Carregando vendas do Supabase...</p>:<div className="ev-hist-tabela"><table><thead><tr><th>Recibo</th><th>Data e hora</th><th>Valor</th><th>Forma de pagamento</th><th>Ações</th></tr></thead><tbody>{historicoFiltrado.map((v,i)=><tr key={String(v.id||i)}><td>{v.operacao==='troca'?<strong style={{color:"#D99012"}}>Troca </strong>:"#"}{historicoNumero(v)}{String(v.situacao)==="cancelada"&&<span style={{display:"block",color:"#a21d2b",fontWeight:700,fontSize:11}}>CANCELADA</span>}</td><td>{historicoHorario(v)}</td><td>{dinheiro(historicoValor(v,"total","valor_total"))}</td><td className="ev-hist-forma">{formaPagamentoHistorico(v)}</td><td><div className="ev-hist-acoes"><button type="button" onClick={()=>void abrirDetalheHistorico(v)} title="Detalhes" aria-label="Detalhes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" className="ev-hist-corrigir" disabled={v.operacao==="troca"||String(v.situacao)!=="concluida"} onClick={()=>{setPagamentoPendente(v);setPagamentoCredencial(null);void pedirAutorizacao("pagamento");}} title="Alterar pagamento" aria-label="Alterar pagamento"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg></button><button type="button" className="ev-hist-reimprimir" disabled={v.operacao==="troca"||historicoImprimindo!==null||String(v.situacao)!=="concluida"} onClick={()=>void reimprimirHistorico(v)} title="Reimprimir" aria-label="Reimprimir">{historicoImprimindo===String(v.id)?"…":<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z"/></svg>}</button></div></td></tr>)}</tbody></table>{!historicoFiltrado.length&&!historicoErro&&<p>Nenhuma venda encontrada para o período selecionado.</p>}</div>}
+        {historicoCarregando?<p>Carregando vendas do Supabase...</p>:<div className="ev-hist-tabela"><table><thead><tr><th>Recibo</th><th>Data e hora</th><th>Valor</th><th>Forma de pagamento</th><th className="ev-hist-acoes-titulo" scope="col">Ações</th></tr></thead><tbody>{historicoFiltrado.map((v,i)=><tr key={String(v.id||i)}><td>{v.operacao==='troca'?<strong style={{color:"#D99012"}}>Troca </strong>:"#"}{historicoNumero(v)}{String(v.situacao)==="cancelada"&&<span style={{display:"block",color:"#a21d2b",fontWeight:700,fontSize:11}}>CANCELADA</span>}</td><td>{historicoHorario(v)}</td><td>{dinheiro(historicoValor(v,"total","valor_total"))}</td><td className="ev-hist-forma">{formaPagamentoHistorico(v)}</td><td><div className="ev-hist-acoes"><button type="button" onClick={()=>void abrirDetalheHistorico(v)} title="Detalhes" aria-label="Detalhes"><span>Detalhes</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" className="ev-hist-corrigir" disabled={v.operacao==="troca"||String(v.situacao)!=="concluida"} onClick={()=>{setPagamentoPendente(v);setPagamentoCredencial(null);void pedirAutorizacao("pagamento");}} title="Alterar pagamento" aria-label="Alterar pagamento"><span>Pagamento</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg></button><button type="button" className="ev-hist-reimprimir" disabled={v.operacao==="troca"||historicoImprimindo!==null||String(v.situacao)!=="concluida"} onClick={()=>void reimprimirHistorico(v)} title="Reimprimir" aria-label="Reimprimir"><span>Reimprimir</span>{historicoImprimindo===String(v.id)?"…":<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z"/></svg>}</button></div></td></tr>)}</tbody></table>{!historicoFiltrado.length&&!historicoErro&&<p>Nenhuma venda encontrada para o período selecionado.</p>}</div>}
         {historicoVendas.length===1000&&<p className="ev-hist-aviso">A consulta está limitada aos primeiros 1.000 registros. Use um filtro no banco para relatórios completos.</p>}
       </div>}
       {correcaoVenda&&<div className="ev-correcao-fundo"><section className="ev-correcao-modal" role="dialog" aria-modal="true" aria-label="Corrigir forma de pagamento">
@@ -2028,7 +2132,7 @@ export default function PDV() {
         </div>
       </section>
     </div>}
-    <footer className="ev-novo-rodape"><span>EVOLUX • Gestão Empresarial</span><span>PDV • Terminal 01</span></footer>
+    <footer className="ev-novo-rodape" inert={modalCaixaAberto}><span>EVOLUX • Gestão Empresarial</span><span>PDV • Terminal 01</span></footer>
     <style jsx>{`
     .ev-turno-overlay{position:fixed;inset:0;z-index:2000;background:#07162f55;display:flex;align-items:center;justify-content:center;padding:15px}.ev-turno-modal{width:min(430px,100%);background:#fff;border:1px solid #b7c5d9;border-radius:8px;box-shadow:0 18px 50px #0004;padding:0 18px 18px;color:#142b4d;font-size:14px}.ev-turno-modal header{font-weight:700;font-size:16px;margin:0 -18px 18px;padding:15px 18px;background:#eef3fa;border-bottom:1px solid #dce5f0}.ev-turno-modal p{line-height:1.5}.ev-turno-campos{display:flex;gap:30px;margin-bottom:18px}.ev-turno-campos>div{display:flex;flex-direction:column;gap:5px}.ev-turno-campos small{color:#60728a}.ev-turno-modal form{display:flex;flex-direction:column;gap:10px}.ev-turno-modal input{padding:11px;border:1px solid #aabbd2;border-radius:5px;font-size:17px}.ev-turno-acoes{display:flex;justify-content:flex-end;gap:9px;margin-top:16px}.ev-turno-acoes button{padding:11px 15px;border:1px solid #b5c6dc;border-radius:6px;background:#f3f6fa;cursor:pointer}.ev-turno-acoes button:first-child{background:#0b2454;color:#fff}.ev-turno-acoes button:disabled{opacity:.5}.ev-turno-erro,.ev-caixa-erro{color:#a32626;background:#fff0ee;padding:10px;border-radius:5px}.ev-caixa-erro,.ev-caixa-processando{position:absolute;top:120px;left:18px;max-width:500px;font-size:13px}.ev-caixa-processando{color:#344761}
     .ev-hist-fundo{position:fixed;inset:0;z-index:3500;background:#0b1e3a99;display:flex;align-items:center;justify-content:center;padding:20px}.ev-hist-modal{width:min(930px,100%);max-height:90dvh;background:#fff;border-radius:17px;box-shadow:0 25px 80px #0005;display:flex;flex-direction:column;overflow:hidden}.ev-hist-topo{display:flex;justify-content:space-between;align-items:center;background:#102b55;color:#fff;padding:18px 24px}.ev-hist-topo small{font-size:10px;letter-spacing:1.5px;color:#bdd2ef}.ev-hist-topo h2{margin:4px 0 0;font-size:23px}.ev-hist-topo button{background:#ffffff1c;color:#fff;border:1px solid #ffffff44;border-radius:8px;padding:10px;cursor:pointer}.ev-hist-corpo{padding:22px;overflow:auto}.ev-hist-filtros{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}.ev-hist-abas{display:flex;gap:5px}.ev-hist-filtros button,.ev-hist-tabela button{border:1px solid #c9d9ee;border-radius:8px;background:#f0f5fd;padding:10px 12px;color:#163c70;cursor:pointer}.ev-hist-abas .ativo{background:#163e75;color:#fff}.ev-hist-filtros input{border:1px solid #c9d9ee;border-radius:8px;padding:11px;flex:1;min-width:160px}.ev-hist-resumo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:20px}.ev-hist-resumo>div{border:1px solid #dae5f1;border-radius:11px;padding:14px;background:#f8fafd}.ev-hist-resumo small{display:block;color:#627b99;font-size:11px}.ev-hist-resumo strong{display:block;font-size:19px;margin-top:5px}.ev-hist-tabela{overflow:auto}.ev-hist-tabela table{width:100%;border-collapse:collapse}.ev-hist-tabela th{text-align:left;background:#eff4fa;color:#365678;padding:12px}.ev-hist-tabela td{border-bottom:1px solid #e3eaf3;padding:12px}.ev-hist-tabela td:nth-child(3){font-weight:700}.ev-hist-corpo h3{margin:16px 0 8px}.ev-hist-lista{border:1px solid #dce5f1;border-radius:10px;overflow:hidden}.ev-hist-item,.ev-hist-pag{padding:12px;border-bottom:1px solid #e3eaf3;display:flex;justify-content:space-between;gap:12px}.ev-hist-item{flex-direction:column;gap:4px}.ev-hist-item span{text-align:right}.ev-hist-erro{background:#fff0ee;color:#a32626;padding:12px;border-radius:8px}.ev-hist-aviso{font-size:12px;color:#697c96;margin-top:16px}@media(max-width:600px){.ev-hist-fundo{padding:6px}.ev-hist-modal{max-height:97dvh}.ev-hist-corpo{padding:12px}.ev-hist-resumo{gap:5px}.ev-hist-resumo>div{padding:8px}.ev-hist-resumo strong{font-size:14px}}
@@ -2288,33 +2392,46 @@ export default function PDV() {
       </div>
     </section></div>}
 
-<div className="ev-nova-grade"><aside className="ev-nova-lateral">      <section className="ev-venda-busca">
-<div className="ev-pesquisa-bloco ev-pesquisa-ancora"><div><label htmlFor="ev-busca-unica">BUSCAR PRODUTO</label><input id="ev-busca-unica" ref={buscaRef} autoFocus value={produtoPendente?.descricao ?? busca} onChange={e=>{if(produtoPendente)setProdutoPendente(null);const valor=e.target.value; if(/^\d+\*$/.test(valor)){const n=Number(valor.slice(0,-1));setBusca("");if(Number.isSafeInteger(n)&&n>=1&&n<=99999){setMultiplicador(n);setQuantidadePendente(String(n));setErro("");}else{setMultiplicador(1);setQuantidadePendente("1");setErro("Informe uma quantidade entre 1 e 99999.");}return;}setBusca(valor);setSelecionado(0)}} aria-label="Buscar produto" onKeyDown={e=>{
+<div className="ev-nova-grade" inert={!!modalOperacao||trocaPDVFinalizar}><aside className="ev-nova-lateral">      <section className="ev-venda-busca">
+<div className="ev-pesquisa-bloco ev-pesquisa-ancora"><div><label htmlFor="ev-busca-unica">BUSCAR PRODUTO</label><input id="ev-busca-unica" ref={buscaRef} aria-busy={confirmandoLeitura} autoFocus value={produtoPendente?.descricao ?? busca} onChange={e=>{if(produtoPendente)setProdutoPendente(null);const valor=e.target.value; if(/^\d+\*$/.test(valor)){const n=Number(valor.slice(0,-1));setBusca("");if(Number.isSafeInteger(n)&&n>=1&&n<=99999){setMultiplicador(n);setQuantidadePendente(String(n));setErro("");}else{setMultiplicador(1);setQuantidadePendente("1");setErro("Informe uma quantidade entre 1 e 99999.");}return;}setBusca(valor);setSelecionado(0)}} aria-label="Buscar produto" onKeyDown={e=>{
             if(e.key==="Escape"&&busca.trim()&&!produtoPendente){e.preventDefault();e.stopPropagation();setBusca("");setSelecionado(0);return;}
             if(e.key==="Enter"){
               e.preventDefault();
-              const termo=e.currentTarget.value.trim().toLocaleLowerCase("pt-BR");
+              const termo=e.currentTarget.value.trim();
               if(produtoPendente){confirmarProduto();return;}if(!termo)return;
               void confirmarBuscaVenda(termo);
 
             }
             if(e.key==="ArrowDown"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.min(n+1,Math.max(0,encontrados.length-1)));}
             if(e.key==="ArrowUp"&&busca.trim()&&!produtoPendente){e.preventDefault();setSelecionado(n=>Math.max(0,n-1));}
-          }}/>{produtoIdentificado&&<div className="ev-produto-identificado" aria-live="polite"><strong>{produtoIdentificado.descricao}</strong><small>{produtoIdentificado.codigo_barras||produtoIdentificado.codigo}</small></div>}</div><button type="button" onClick={()=>void abrirPesquisaCliente()} aria-label="Buscar produtos e clientes (F2)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><small>(F2)</small></button>
-{!produtoPendente && busca.trim() && !encontrados.some(p=>String(p.codigo)===busca.trim()||p.codigo_barras===busca.trim()) && <div className="ev-pdv-sugestoes" role="listbox" aria-label="Produtos encontrados">
-            {encontrados.length ? encontrados.map((p,i)=><button type="button" key={p.id} className={i===selecionado?"ativo":""} onClick={()=>prepararProduto(p)}>
+          }}/>{produtoIdentificado&&<div className="ev-produto-identificado" aria-live="polite"><strong>{produtoIdentificado.descricao}</strong></div>}</div><button type="button" onClick={()=>void abrirPesquisaCliente()} aria-label="Buscar produtos e clientes (F2)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><small>(F2)</small></button>
+{!confirmandoLeitura && !produtoPendente && encontrados.length > 0 && !encontrados.some(p=>String(p.codigo)===busca.trim()||p.codigo_barras===busca.trim()) && <div className="ev-pdv-sugestoes" role="listbox" aria-label="Produtos encontrados">
+            {encontrados.map((p,i)=><button type="button" key={p.id} className={i===selecionado?"ativo":""} onClick={()=>prepararProduto(p)}>
               <span>{p.descricao}</span><strong>{dinheiro(Number(p.preco_venda))}</strong>
-            </button>) : <span className="ev-pdv-sem-resultados">Nenhum produto encontrado</span>}
+            </button>)}
           </div>}</div>
 <div className="ev-pesquisa-bloco ev-pesquisa-qtd"><div><label htmlFor="ev-pdv-qtd">QUANTIDADE</label><input id="ev-pdv-qtd" ref={quantidadeRef} inputMode="numeric" value={quantidadePendente} onFocus={e=>e.currentTarget.select()} onChange={e=>setQuantidadePendente(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(produtoPendente)confirmarProduto();else buscaRef.current?.focus();}}}/></div><button type="button" disabled={operacaoEnviada||(!produtoPendente&&!busca.trim())} onClick={()=>{if(produtoPendente){confirmarProduto();return;}void confirmarBuscaVenda(busca.trim(),true);}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M2 3h3l3 12h12l2-9H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="19" cy="20" r="1.5"/><path d="M14 7v6m-3-3h6"/></svg><small>ADICIONAR</small></button></div>
 
           {erro && <div className="ev-pdv-erro" role="alert">{erro}</div>}
+          <dialog ref={avisoProdutoRef} className="ev-pdv-produto-ausente" role="alertdialog"
+            aria-labelledby="ev-pdv-produto-ausente-titulo" aria-describedby="ev-pdv-produto-ausente-msg"
+            onKeyDown={e => e.stopPropagation()}
+            onClose={() => {
+              setCodigoNaoCadastrado("");
+              setBusca("");
+              setSelecionado(0);
+              window.requestAnimationFrame(() => buscaRef.current?.focus());
+            }}>
+            <h2 id="ev-pdv-produto-ausente-titulo"><IconePdv nome="alerta" /> Produto não cadastrado</h2>
+            <p id="ev-pdv-produto-ausente-msg">Código lido: <strong>{codigoNaoCadastrado}</strong><br />O item ficou fora do carrinho.</p>
+            <form method="dialog"><button type="submit" autoFocus>Entendi</button></form>
+          </dialog>
       </section>
 <div className="ev-logo-empresa">{(()=>{const logo=dadosEmpresaCupom.logo_url||dadosEmpresaCupom.logomarca_url;return typeof logo==="string"&&/^https?:\/\//i.test(logo)?<img src={logo} alt={empresa}/>:<span>{empresa}</span>})()}</div><div className="ev-venda-logo">EVOLU<span>X</span></div><div className="ev-contagem-lateral"><strong>ITENS & LANÇAMENTOS</strong><span>{carrinho.length} itens • {unidades} unidades</span></div></aside><div className="ev-nova-direita">      <section className="ev-venda-info ev-venda-info-alinhada"><div className="ev-info-titulo">INFORMAÇÕES DA VENDA</div><div className="ev-info-cliente"><span>CLIENTE: </span><strong>{clienteSelecionado ? nomeCliente(clienteSelecionado) : "PARA INFORMAR PRESSIONE (F3)"}</strong></div><div className="ev-info-dados"><span>DATA<strong>{dataAtual}</strong></span><span>CONTROLE<strong>{numeroControle?numeroControle.padStart(6,"0"):"SEM CONTROLE"}</strong></span><span>TERMINAL<strong>01</strong></span><span>TURNO<strong>{turno ? String(turno.numero).padStart(2,"0") : "NÃO ABERTO"}</strong></span><span>OPERADOR<strong>{operador}</strong></span></div></section>{(()=>{const l=carrinho.find(x=>x.produto.id===itemSelecionado);if(!l)return null;const saldo=Number(l.produto.estoque_atual)-l.quantidade;return <section className="ev-destaque ev-destaque-horizontal"><div className="ev-destaque-identificacao"><div className="ev-destaque-cabecalho"><small>ITEM EM DESTAQUE</small><div className="ev-destaque-estoque"><small>RESTAM NO ESTOQUE:</small><b style={{color:saldo>0?"#087020":"#b42318"}}>{saldo}</b></div></div><strong className="ev-destaque-nome">{l.produto.descricao}</strong></div><div className="ev-destaque-calculo"><strong>{dinheiro(Number(l.produto.preco_venda))}</strong><small>UN</small><b>×</b><strong>{l.quantidade}</strong><b>=</b><strong>{dinheiro(l.quantidade*Number(l.produto.preco_venda))}</strong></div></section>})()}<section className="ev-venda-lancamentos"><div className="ev-venda-abas"><span className="ev-venda-aba-fixa">{trocaPDVAtiva?"⇄ MODO TROCA · F7":"▥ PRODUTOS"}</span></div><div className="ev-venda-itens">{trocaPDVAtiva&&trocaPDVItem&&<div className="ev-venda-linha ev-troca-pdv-devolvido" aria-label="Produto devolvido na troca">
       <div className="ev-venda-linha-topo"><strong>DEVOLUÇÃO — {String(trocaPDVItem.descricao)}</strong><span>{String(produtos.find(p=>p.id===String(trocaPDVItem.produto_id))?.codigo_barras||produtos.find(p=>p.id===String(trocaPDVItem.produto_id))?.codigo||"")}</span></div>
       <div className="ev-venda-linha-baixo"><span className="ev-venda-numero">↩</span><span className="ev-venda-calculo">− {dinheiro(Number(trocaPDVItem.preco_unitario))} <small>UN</small> <b>×</b> <span className="ev-venda-qtd-fixa">{trocaPDVQtd}</span> <b>=</b> <strong>− {dinheiro(trocaPDVValorDevolvido)}</strong></span></div>
     </div>}{carrinho.map((l,i)=><div key={l.produto.id} className={`ev-venda-linha ${itemSelecionado===l.produto.id?"selecionado":""}`} onClick={()=>setItemSelecionado(l.produto.id)} onDoubleClick={e=>{if(!(e.target as HTMLElement).closest("button"))abrirEdicaoQtd(l.produto.id);}} title="Duplo clique ou F6 para alterar quantidade"><div className="ev-venda-linha-topo"><strong>{l.produto.descricao}</strong><span>{l.produto.codigo_barras||l.produto.codigo} <button type="button" className="ev-item-lixeira" aria-label={`Apagar ${l.produto.descricao}`} onClick={e=>{e.stopPropagation();setItemSelecionado(l.produto.id);void removerSelecionado(l.produto.id);}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></button></span></div><div className="ev-venda-linha-baixo"><span className="ev-venda-numero">{i+1}</span><span className="ev-venda-calculo">{dinheiro(Number(l.produto.preco_venda))} <small>UN</small> <b>×</b> <button type="button" className="ev-venda-qtd-fixa" style={{border:"1px solid #b8cbe3",borderRadius:6,background:"#eef4fc",cursor:"pointer"}} title="Alterar quantidade (F6)" aria-label={`Alterar quantidade de ${l.produto.descricao}: ${l.quantidade}`} onClick={e=>{e.stopPropagation();abrirEdicaoQtd(l.produto.id);}}>{l.quantidade}</button> <b>=</b> <strong>{dinheiro(l.quantidade*Number(l.produto.preco_venda))}</strong></span></div></div>)}</div></section>
-    <div className="ev-venda-totais"><div><strong>{trocaPDVAtiva?(trocaPDVDiferenca>0?"CLIENTE PAGA":trocaPDVDiferenca<0?"CLIENTE RECEBE":"TROCA SEM DIFERENÇA"):"TOTAL DO LANÇAMENTO"}</strong><b>{dinheiro(trocaPDVAtiva?Math.abs(trocaPDVDiferenca):total)}</b></div></div>    </div></div><footer className="ev-venda-footer ev-operacoes-rodape ev-rodape-unificado"><button type="button" className="ev-acao-editar-qtd" onClick={()=>abrirEdicaoQtd(itemSelecionado)} disabled={!itemSelecionado||trocaPDVAtiva||operacaoEnviada||caixaEmConferencia||verificandoConferencia}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3zM13 6l5 5"/></svg></span><small>EDITAR QUANTIDADE (F6)</small></button><button type="button" className="ev-acao-troca" onClick={iniciarTrocaPDV}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16m-5-5 5 5-5 5M20 17H4m5-5-5 5 5 5"/></svg></span><small>TROCA DE PRODUTOS (F7)</small></button><button type="button" className="ev-acao-apagar" onClick={()=>void removerSelecionado()} disabled={!itemSelecionado}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></span><small>APAGAR ITEM (DEL)</small></button><button type="button" className="ev-venda-concluir" disabled={!trocaPDVAtiva&&!carrinho.length} onClick={abrirPagamento}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4L19 6"/></svg></span><small>{trocaPDVAtiva?"CONFERIR TROCA (F12)":"CONCLUIR VENDA (F12)"}</small></button><button type="button" className="ev-venda-cancelar" onClick={cancelarLancamento} disabled={operacaoEnviada}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span><small>{trocaPDVAtiva?"CANCELAR TROCA (F9)":"CANCELAR LANÇAMENTO (F9)"}</small></button></footer>
+    <div className="ev-venda-totais"><div><strong>{trocaPDVAtiva?(trocaPDVDiferenca>0?"CLIENTE PAGA":trocaPDVDiferenca<0?"CLIENTE RECEBE":"TROCA SEM DIFERENÇA"):"TOTAL DO LANÇAMENTO"}</strong><b>{dinheiro(trocaPDVAtiva?Math.abs(trocaPDVDiferenca):total)}</b></div></div>    </div></div><footer inert={!!modalOperacao||trocaPDVFinalizar} className="ev-venda-footer ev-operacoes-rodape ev-rodape-unificado"><button type="button" className="ev-acao-editar-qtd" onClick={()=>abrirEdicaoQtd(itemSelecionado)} disabled={!itemSelecionado||trocaPDVAtiva||operacaoEnviada||caixaEmConferencia||verificandoConferencia}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3zM13 6l5 5"/></svg></span><small>EDITAR QUANTIDADE (F6)</small></button><button type="button" className="ev-acao-troca" onClick={iniciarTrocaPDV}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16m-5-5 5 5-5 5M20 17H4m5-5-5 5 5 5"/></svg></span><small>TROCA DE PRODUTOS (F7)</small></button><button type="button" className="ev-acao-apagar" onClick={()=>void removerSelecionado()} disabled={!itemSelecionado}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></span><small>APAGAR ITEM (DEL)</small></button><button type="button" className="ev-venda-concluir" disabled={!trocaPDVAtiva&&!carrinho.length} onClick={abrirPagamento}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4L19 6"/></svg></span><small>{trocaPDVAtiva?"CONFERIR TROCA (F12)":"CONCLUIR VENDA (F12)"}</small></button><button type="button" className="ev-venda-cancelar" onClick={cancelarLancamento} disabled={operacaoEnviada}><span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span><small>{trocaPDVAtiva?"CANCELAR TROCA (F9)":"CANCELAR LANÇAMENTO (F9)"}</small></button></footer>
     {(financeiraPedido||financeiraOcupada||financeiraErro)&&<div role="dialog" aria-modal="true" style={{position:"fixed",inset:0,zIndex:100001,background:"#071a35aa",display:"grid",placeItems:"center"}}><section style={{width:"min(460px,95%)",background:"white",borderRadius:12,overflow:"hidden",color:"#102c58"}}><header style={{background:"#102c58",color:"white",padding:16,fontWeight:700}}>Autorização remota</header><div style={{padding:20}}><p>{financeiraPedido?"Aguardando decisão do administrador...":financeiraOcupada?"Enviando solicitação...":"Solicitação não concluída."}</p>{financeiraErro&&<p role="alert">{financeiraErro}</p>}{financeiraPedido?<button type="button" onClick={()=>void cancelarFinanceira()}>Cancelar solicitação</button>:!financeiraOcupada&&<button type="button" onClick={()=>setFinanceiraErro("")}>Voltar</button>}</div></section></div>}
     {edicaoQtd&&<div role="dialog" aria-modal="true" aria-label="Alterar quantidade" style={{position:"fixed",inset:0,zIndex:99998,background:"#071a35aa",display:"grid",placeItems:"center",padding:16}}>
       <section style={{width:"min(420px,100%)",background:"white",borderRadius:14,overflow:"hidden",color:"#14243d"}}>
@@ -2404,23 +2521,30 @@ export default function PDV() {
         {!trocaPagamentoValido&&<p className="ev-pag-erro" role="alert">Informe valores com até duas casas decimais.</p>}
         {trocaNaoDinheiro>trocaAReceber&&<p className="ev-pag-erro" role="alert">PIX e cartão não podem ultrapassar a diferença a pagar.</p>}
       </>:trocaPDVDiferenca<0?<>
-        <p className="ev-pag-instrucao">ESCOLHA COMO O CLIENTE RECEBERÁ A DIFERENÇA</p>
-        <div className="ev-troca-pagamento-escolha"><label>Destino da diferença<select value={trocaDestino} onChange={e=>setTrocaDestino(e.target.value as "credito"|"reembolso")}><option value="reembolso">Reembolso ao cliente</option><option value="credito">Crédito para compra futura</option></select></label>{trocaDestino==="reembolso"&&<label>Forma do reembolso<select value={trocaForma} onChange={e=>setTrocaForma(e.target.value as "dinheiro"|"pix"|"cartao")}><option value="dinheiro">Dinheiro</option><option value="pix">PIX</option><option value="cartao">Cartão</option></select></label>}</div>
-        <div className="ev-pag-totais"><div><span>VALOR A {trocaDestino==="credito"?"CREDITAR":"REEMBOLSAR"}</span><strong>{dinheiro(Math.abs(trocaPDVDiferenca))}</strong></div></div>
-        {trocaDestino==="credito"&&!trocaPDVVenda?.cliente_id&&<p className="ev-pag-erro">Para gerar crédito será necessário identificar um cliente.</p>}
+        <div className="ev-troca-pagamento-escolha">
+          <label>Valor entregue em dinheiro<NumericInput decimalSeparator="," inputMode="decimal" style={{width:"100%",padding:"10px 12px",border:"1px solid #9eb7db",borderRadius:8,background:"#fff",color:"#102957",textAlign:"right"}} value={trocaValorEntregue} disabled={trocaPDVOcupada||!!trocaPDVChave.current} onChange={e=>{setTrocaValorEntregue(e.target.value);setTrocaDinheiroEntregue(false);setTrocaErroPagamento("");}}/></label>
+        </div>
+        <div className="ev-pag-totais">
+          <div><span>Data do reembolso</span><strong>{new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",dateStyle:"short"}).format(new Date())}</strong></div>
+          <div><span>Saída do caixa · turno {turno?.numero??"—"}</span><strong>{dinheiroCentavos(devolucaoInformada)}</strong></div>
+          <div><span>Valor a devolver</span><strong>{dinheiroCentavos(devolucaoCalculada)}</strong></div>
+          {devolucaoInformada>devolucaoCalculada&&<div><span>Arredondamento entregue ao cliente</span><strong>{dinheiroCentavos(devolucaoInformada-devolucaoCalculada)}</strong></div>}
+        </div>
+        {(devolucaoInformada<devolucaoCalculada||devolucaoInformada>devolucaoMaxima)&&<p className="ev-pag-erro" role="alert">Informe de {dinheiroCentavos(devolucaoCalculada)} a {dinheiroCentavos(devolucaoMaxima)}, com arredondamento em dinheiro até o próximo real.</p>}
+        <label className="ev-pag-nota" style={{display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><input type="checkbox" style={{width:18,height:18,flex:"none"}} checked={trocaDinheiroEntregue} disabled={trocaPDVOcupada||!!trocaPDVChave.current} onChange={e=>setTrocaDinheiroEntregue(e.target.checked)}/> Confirmo que entreguei {dinheiroCentavos(devolucaoInformada)} ao cliente.</label>
       </>:<div className="ev-pag-totais"><div><span>DIFERENÇA FINANCEIRA</span><strong>R$ 0,00</strong></div></div>}
       {trocaErroPagamento&&<p className="ev-pag-erro" role="alert">{trocaErroPagamento}</p>}
-      <p className="ev-pag-nota">Trocas com ou sem venda original: dinheiro e PIX disponíveis. Cartões e reembolsos ainda indisponíveis.</p>
-      <footer><button type="button" onClick={fecharPagamentoTroca}>Voltar à troca (Esc)</button><button type="button" disabled={!trocaPDVPodeConfirmar||trocaPDVOcupada||!!trocaPDVChave.current} onClick={()=>void confirmarTrocaPDV()}>{trocaPDVOcupada?"Registrando...":"Confirmar troca (F12)"}</button></footer>
+      {trocaPDVDiferenca>0&&<p className="ev-pag-nota">Recebimento da diferença em dinheiro ou Pix.</p>}
+      <footer><button type="button" onClick={fecharPagamentoTroca}>Voltar à troca (Esc)</button><button type="button" className={trocaPDVDiferenca<0?"ev-saida-dinheiro ev-troca-confirmar-saida":undefined} disabled={!trocaPDVPodeConfirmar||trocaPDVOcupada||!!trocaPDVChave.current} onClick={()=>void confirmarTrocaPDV()}>{trocaPDVOcupada?"Registrando...":"Confirmar troca (F12)"}</button></footer>
     </section></div>}
     {modalOperacao&&!buscaClienteCrediario&&<div className={`ev-venda-overlay${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-overlay-ajustado":""}`}><section className={`ev-operacao-dialog ev-pagamento-novo${modalOperacao==="pagamento"&&!vendaConfirmada?" ev-pag-compacto":""}`} role="dialog" aria-modal="true" aria-label={modalOperacao==="pagamento"?"Confirmando pagamento":"Troca ou devolução"}>
       <header><h2>{modalOperacao==="pagamento"?"CONFIRMAÇÃO DE PAGAMENTO":"Troca ou devolução"}</h2><button type="button" onClick={()=>{if(vendaConfirmada)novaVendaAposConfirmacao();else fecharPagamento();}} disabled={finalizandoVenda} aria-label="Fechar">×</button></header>
       {modalOperacao==="pagamento" ? vendaConfirmada ? <>
         <div className="ev-pag-resumo"><span>VENDA CONFIRMADA</span><strong>#{vendaConfirmada.numero}</strong></div>
         <div className="ev-pag-totais"><div><span>TOTAL</span><strong>{dinheiro(vendaConfirmada.total)}</strong></div><div><span>TROCO</span><strong>{dinheiro(vendaConfirmada.troco)}</strong></div></div>
-        <div className="ev-pag-impressao-pergunta" role="status"><strong>VENDA FINALIZADA COM SUCESSO!</strong><span>Deseja imprimir o cupom do cliente?</span><small>Comprovante não fiscal — papel térmico de 80 mm</small></div>
+        <div className="ev-pag-impressao-pergunta" role="status"><strong>VENDA FINALIZADA COM SUCESSO!</strong><span>Deseja imprimir o cupom do cliente?</span></div>
         {erroPagamento&&<p className="ev-pag-erro" role="alert">{erroPagamento}</p>}
-        <footer><button type="button" onClick={novaVendaAposConfirmacao}>Não, voltar ao Caixa Livre (Esc)</button><button type="button" onClick={()=>imprimirCupom()}>Sim, imprimir cupom (F12)</button></footer>
+        <footer className="ev-pag-impressao-acoes"><button type="button" className="ev-pag-impressao-secundaria" onClick={novaVendaAposConfirmacao}>Não, voltar ao Caixa Livre (Esc)</button><button type="button" className="ev-pag-impressao-principal" onClick={()=>imprimirCupom()}>Sim, imprimir cupom (F12)</button></footer>
       </> : <>
         <div className="ev-pag-duas-colunas"><div className="ev-pag-meios">        <p className="ev-pag-instrucao">Formas de pagamento</p>
         <div className="ev-pag-campos">
@@ -2506,7 +2630,7 @@ export default function PDV() {
     </section></div>}
     {cadastroRapido==="produto"&&<ProdutoCadastroRapido produtoId={editarRapidoId} empresaId={empresaId} onClose={()=>setCadastroRapido(null)} onSaved={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}}/>}
     {cadastroRapido==="cliente"&&<ClientesModal empresaId={empresaId} iniciarNovo={!editarRapidoId} editarId={editarRapidoId} onClose={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}} onSaved={()=>{setCadastroRapido(null);void atualizarBuscaRapida();}}/>}
-    {modalPesquisa&&<div className="ev-venda-overlay"><section className="ev-venda-dialog"><header><strong>Pesquisar produtos</strong><button onClick={()=>setModalPesquisa(false)}>×</button></header><input autoFocus value={busca} onChange={e=>setBusca(e.target.value)} placeholder="Descrição, código ou EAN"/>{erro&&<p role="alert">{erro}</p>}<div className="ev-venda-resultados">{encontrados.map(p=><button key={p.id} onClick={()=>prepararProduto(p)}><span>{p.codigo} — {p.descricao}</span><strong>{dinheiro(Number(p.preco_venda))}</strong></button>)}{!encontrados.length&&<p>Nenhum produto encontrado.</p>}</div><button onClick={()=>setModalPesquisa(false)}>Fechar</button></section></div>}
+    {modalPesquisa&&<div className="ev-venda-overlay"><section className="ev-venda-dialog"><header><strong>Pesquisar produtos</strong><button onClick={()=>setModalPesquisa(false)}>×</button></header><input autoFocus value={busca} onChange={e=>setBusca(e.target.value)} placeholder="Descrição, código ou EAN"/>{erro&&<p role="alert">{erro}</p>}<div className="ev-venda-resultados">{encontrados.map(p=><button key={p.id} onClick={()=>prepararProduto(p)}><span>{p.codigo} — {p.descricao}</span><strong>{dinheiro(Number(p.preco_venda))}</strong></button>)}</div><button onClick={()=>setModalPesquisa(false)}>Fechar</button></section></div>}
     <style jsx>{`
     .ev-hist-fundo{position:fixed;inset:0;z-index:3500;background:#0b1e3a99;display:flex;align-items:center;justify-content:center;padding:20px}.ev-hist-modal{width:min(930px,100%);max-height:90dvh;background:#fff;border-radius:17px;box-shadow:0 25px 80px #0005;display:flex;flex-direction:column;overflow:hidden}.ev-hist-topo{display:flex;justify-content:space-between;align-items:center;background:#102b55;color:#fff;padding:18px 24px}.ev-hist-topo small{font-size:10px;letter-spacing:1.5px;color:#bdd2ef}.ev-hist-topo h2{margin:4px 0 0;font-size:23px}.ev-hist-topo button{background:#ffffff1c;color:#fff;border:1px solid #ffffff44;border-radius:8px;padding:10px;cursor:pointer}.ev-hist-corpo{padding:22px;overflow:auto}.ev-hist-filtros{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}.ev-hist-abas{display:flex;gap:5px}.ev-hist-filtros button,.ev-hist-tabela button{border:1px solid #c9d9ee;border-radius:8px;background:#f0f5fd;padding:10px 12px;color:#163c70;cursor:pointer}.ev-hist-abas .ativo{background:#163e75;color:#fff}.ev-hist-filtros input{border:1px solid #c9d9ee;border-radius:8px;padding:11px;flex:1;min-width:160px}.ev-hist-resumo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:20px}.ev-hist-resumo>div{border:1px solid #dae5f1;border-radius:11px;padding:14px;background:#f8fafd}.ev-hist-resumo small{display:block;color:#627b99;font-size:11px}.ev-hist-resumo strong{display:block;font-size:19px;margin-top:5px}.ev-hist-tabela{overflow:auto}.ev-hist-tabela table{width:100%;border-collapse:collapse}.ev-hist-tabela th{text-align:left;background:#eff4fa;color:#365678;padding:12px}.ev-hist-tabela td{border-bottom:1px solid #e3eaf3;padding:12px}.ev-hist-tabela td:nth-child(3){font-weight:700}.ev-hist-corpo h3{margin:16px 0 8px}.ev-hist-lista{border:1px solid #dce5f1;border-radius:10px;overflow:hidden}.ev-hist-item,.ev-hist-pag{padding:12px;border-bottom:1px solid #e3eaf3;display:flex;justify-content:space-between;gap:12px}.ev-hist-item{flex-direction:column;gap:4px}.ev-hist-item span{text-align:right}.ev-hist-erro{background:#fff0ee;color:#a32626;padding:12px;border-radius:8px}.ev-hist-aviso{font-size:12px;color:#697c96;margin-top:16px}@media(max-width:600px){.ev-hist-fundo{padding:6px}.ev-hist-modal{max-height:97dvh}.ev-hist-corpo{padding:12px}.ev-hist-resumo{gap:5px}.ev-hist-resumo>div{padding:8px}.ev-hist-resumo strong{font-size:14px}}
     .ev-troca-form{display:flex;flex-direction:column;gap:12px;border-top:1px solid #d7e3f1;padding-top:14px}.ev-troca-form label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:700;color:#294363}.ev-troca-form input,.ev-troca-form select,.ev-troca-form textarea{min-width:0;width:100%;padding:9px;border:1px solid #cbd9e9;border-radius:8px;background:white;color:#193c6b}.ev-troca-item{display:grid;grid-template-columns:minmax(0,2fr) 90px minmax(0,1.5fr);gap:10px;align-items:end;padding:10px;border:1px solid #e0e9f4;border-radius:8px}.ev-troca-item small{display:block;color:#617894;margin-top:4px}.ev-troca-add{display:grid;grid-template-columns:minmax(0,1fr) 85px auto;gap:8px}.ev-troca-add button,.ev-troca-novo button{padding:9px;border:1px solid #a7c4e6;border-radius:8px;background:#e9f2ff;color:#193c6b}.ev-troca-busca{position:relative;min-width:0}.ev-troca-sugestoes{position:absolute;top:100%;left:0;right:0;z-index:50;max-height:230px;overflow-y:auto;background:#fff;border:1px solid #a7c4e6;border-radius:8px;box-shadow:0 8px 20px #193c6b26}.ev-troca-sugestoes button{display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:9px 12px;border:0;border-bottom:1px solid #e6edf7;background:white;text-align:left;cursor:pointer;color:#193c6b}.ev-troca-sugestoes button:hover{background:#e9f2ff}.ev-troca-sugestoes button:disabled{cursor:not-allowed}.ev-troca-sugestoes small,.ev-troca-selecionado{color:#52749a;font-size:11px}.ev-troca-sem-resultado{padding:12px;color:#617894}.ev-troca-novo{display:flex;justify-content:space-between;gap:10px;align-items:center}.ev-canc-opcoes button{text-align:left;cursor:pointer}.ev-canc-opcoes button:disabled{cursor:not-allowed}@media(max-width:600px){.ev-troca-item,.ev-troca-add{grid-template-columns:1fr}}

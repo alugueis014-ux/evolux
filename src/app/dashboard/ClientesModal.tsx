@@ -27,7 +27,7 @@ function documentoValido(v:string,tipo:"PF"|"PJ"){
  const pesos=[[5,4,3,2,9,8,7,6,5,4,3,2],[6,5,4,3,2,9,8,7,6,5,4,3,2]];
  for(let t=0;t<2;t++){const soma=pesos[t].reduce((a,p,i)=>a+Number(n[i])*p,0);const r=soma%11;const d=r<2?0:11-r;if(d!==Number(n[12+t]))return false;}return true;
 }
-export default function ClientesModal({empresaId,onClose,iniciarNovo=false,onSaved,editarId,onCrediario}:{empresaId:string;onClose:()=>void;iniciarNovo?:boolean;onSaved?:()=>void;editarId?:string|null;onCrediario?:()=>void}){
+export default function ClientesModal({empresaId,onClose,iniciarNovo=false,onSaved,editarId,onCrediario}:{empresaId:string;onClose:()=>void;iniciarNovo?:boolean;onSaved?:()=>void;editarId?:string|null;onCrediario?:(cliente:{id:string;nome:string})=>void}){
  const [clientes,setClientes]=useState<Cliente[]>([]),[carregando,setCarregando]=useState(true),[erro,setErro]=useState(""),[aviso,setAviso]=useState("");
  const [pesquisa,setPesquisa]=useState(""),[modo,setModo]=useState<"nome"|"documento"|"telefone"|"codigo"|"email"|"cidade">("nome");
  const [selecionado,setSelecionado]=useState<string|null>(null),[formAberto,setFormAberto]=useState(false),[editando,setEditando]=useState<string|null>(null);
@@ -80,7 +80,7 @@ export default function ClientesModal({empresaId,onClose,iniciarNovo=false,onSav
   if(e.key==="F2"){e.preventDefault();novo();}else if(e.key==="F3"){e.preventDefault();document.getElementById("ev-cliente-pesquisa")?.focus();}else if(e.key==="F4"&&atual){e.preventDefault();editar();}else if(e.key==="Delete"&&atual){if((e.target as HTMLElement)?.closest("input,textarea,select,[contenteditable='true']"))return;e.preventDefault();void apagar();}
  };window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);});
  return <div className="ev-cli-overlay" onMouseDown={e=>{if(e.target===e.currentTarget && !formAberto && !salvando)onClose();}}><section className="ev-cli-modal" role="dialog" aria-modal="true" aria-label="Cadastro de clientes">
-  <header className="ev-cli-header"><div><h2>Cadastro de Clientes</h2>{onCrediario&&<button type="button" onClick={onCrediario}>Consultar Crediário</button>}<p>Consulte e gerencie os clientes da empresa</p></div><button type="button" onClick={onClose} aria-label="Fechar">×</button></header>
+  <header className="ev-cli-header"><div><h2>Cadastro de Clientes</h2>{onCrediario&&<button type="button" disabled={!atual} onClick={()=>atual&&onCrediario({id:atual.id,nome:atual.nome})}>Consultar Crediário</button>}<p>Consulte e gerencie os clientes da empresa</p></div><button type="button" onClick={onClose} aria-label="Fechar">×</button></header>
   <div className="ev-cli-body">
    {erro&&<div className="ev-cli-error" role="alert">{erro}</div>}{aviso&&<div className="ev-cli-ok" role="status">{aviso}</div>}
    <div className="ev-cli-table"><table><thead><tr><th>Tipo</th><th>Código</th><th>Nome / Razão social</th><th>Telefone</th><th>E-mail</th></tr></thead><tbody>

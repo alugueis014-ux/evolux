@@ -5,9 +5,10 @@ import {pesquisarProdutos} from "@/lib/produtos-client";
 // Desativa somente a validação experimental de navegação instantânea.
 
 import {totalLivroCaixa} from "@/lib/total-livro-caixa";
-import {fetchGuia,limparSessaoGuia} from "@/lib/sessao-guia-client";
+import {fetchGuia,limparSessaoGuia,validarOuRestaurarFuncionario} from "@/lib/sessao-guia-client";
 import dynamic from "next/dynamic";
 import NumericInput from "../NumericInput";
+import CabecalhoModalCaixa from "../pdv/CabecalhoModalCaixa";
 
 const VendasLancamento = dynamic(() => import("./VendasLancamento"));
 import EstoqueGestao, {type DadosEstoque,diasValidade} from "./EstoqueGestao";
@@ -35,6 +36,8 @@ const UsuariosModal = dynamic(() => import("./UsuariosModal"));
 import CaixaGestao from "./caixa/page";
 import CompletarCadastro from "../completar-cadastro/page";
 import GradeProduto from "./GradeProduto";
+import MovimentacoesGerais from "./MovimentacoesGerais";
+import UnidadesMedida from "./UnidadesMedida";
 import ProdutoFornecedores from "./ProdutoFornecedores";
 import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
 
@@ -42,7 +45,7 @@ const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const supabase = url && key ? createClient(url, key) : null;
 
-type Produto = { id: string; codigo: number; codigo_barras: string | null; descricao: string; preco_custo: number; preco_custo_st?: number | null; preco_venda: number; estoque_atual: number; ativo: boolean };
+type Produto = { id: string; codigo: number; codigo_barras: string | null; descricao: string; preco_custo: number; preco_custo_st?: number | null; fornecedores_busca?:string[]; preco_venda: number; estoque_atual: number; ativo: boolean };
 type ProdutoForm = { descricao: string; codigo_barras: string; unidade: string; preco_custo: string; preco_custo_st: string; preco_venda: string; ativo: boolean; estoque_atual: string };
 type Movimento = { id: string; tipo: "entrada" | "saida"; quantidade: number; custo_unitario: number | null; custo_unitario_st?: number | null; numero_nota: string | null; motivo: string | null; created_at: string };
 // Cada estorno consome somente entradas anteriores da mesma chave fiscal.
@@ -82,11 +85,11 @@ function Icon({ name, size = 26 }: { name: IconName; size?: number }) {
     truck: <><path d="M2 6h12v11H2zM14 10h4l4 4v3h-8"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></>,
     file: <><path d="M6 2h8l5 5v15H6zM14 2v6h5M9 12h7M9 16h7"/></>,
     cloud: <><path d="M7 18H6a4 4 0 0 1 0-8 6 6 0 0 1 12-1 4.5 4.5 0 0 1 0 9h-1M12 11v10m-4-4 4 4 4-4"/></>,
-    logout: <><path d="M10 4H4v16h6M14 8l5 4-5 4M8 12h11"/></>,
+    logout: <><path d="M11 4H4v16h7m3-13 5 5-5 5m-5-5h10"/></>,
     home: <><path d="m3 11 9-8 9 8M5 10v11h14V10M9 21v-7h6v7"/></>,
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 8-3 8-3 10h18c0-2-3-2-3-10M10 21h4"/></>,
   };
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
 const menu: { label: string; icon: IconName; detail: string }[] = [
@@ -96,28 +99,92 @@ const menu: { label: string; icon: IconName; detail: string }[] = [
   { label: "Financeiro", icon: "wallet", detail: "Gestão financeira" },
   { label: "Livro de Caixa", icon: "book", detail: "Fechamentos e movimentações de caixa" },
   { label: "Notas Fiscais", icon: "file", detail: "Documentos fiscais" },
-  { label: "Backup", icon: "cloud", detail: "Cópias de segurança" },
   { label: "Clientes", icon: "users", detail: "Cadastro de clientes" },
 ];
 
 type SolicitacaoRemota = {id:string;operador_id:string;operacao:string;referencia:string;expira_em:string;dados:{motivo?:string;pagamentos?:{forma:string;valor:number;modalidade?:string;bandeira?:string;parcelas?:number}[];itens?:{id:string;descricao:string;quantidade:number;preco:number;estoque?:number}[]}};
-function PushDispositivo(){
- const [msg,setMsg]=useState('Ative neste dispositivo para receber avisos com o aplicativo fechado.');
- const [busy,setBusy]=useState(false);
- async function testar(){setBusy(true);try{const token=(await supabase?.auth.getSession())?.data.session?.access_token;if(!token)throw Error('Sessão expirada');const r=await fetchGuia('/api/push',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({acao:'teste'})});const data=await r.json();if(!r.ok)throw Error(data.error);setMsg('Teste enviado ao serviço Push. Confira o alerta do aparelho.');}catch(e){setMsg(e instanceof Error?e.message:'Falha no teste');}finally{setBusy(false);}}
- async function alterar(ativar:boolean){setBusy(true);try{
-  const token=(await supabase?.auth.getSession())?.data.session?.access_token;if(!token)throw Error('Sessão expirada');
-  async function api(body:object){const r=await fetchGuia('/api/push',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
-  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))throw Error('Instale o aplicativo em um navegador compatível.');
-  if(ativar&&await Notification.requestPermission()!=='granted')throw Error('Permissão não concedida');
-  const reg=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
-  let sub=await reg.pushManager.getSubscription();
-  if(ativar){const {chave}=await api({acao:'chave'});if(!chave)throw Error('Web Push ainda não configurado no servidor');const bytes=Uint8Array.from(atob(chave.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(chave.length/4)*4,'=')),c=>c.charCodeAt(0));sub??=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});await api({acao:'ativar',inscricao:sub.toJSON()});setMsg('Notificações ativadas neste dispositivo.');}
-  else{await api({acao:'desativar'});await sub?.unsubscribe();setMsg('Notificações desativadas.');}
- }catch(e){setMsg(e instanceof Error?e.message:'Falha ao configurar notificações');}finally{setBusy(false);}}
- return <div style={{padding:12,borderBottom:'1px solid #e2e8f0'}}><strong>Notificações no celular</strong><p style={{fontSize:13}}>{msg}</p><div style={{display:'flex',gap:8}}>{[true,false].map(v=><button key={String(v)} disabled={busy} onClick={()=>void alterar(v)} style={{background:v?'#0866D9':'#10264C',color:'white',border:0,borderRadius:8,padding:'10px 16px',cursor:busy?'not-allowed':'pointer'}}>{v?'Ativar':'Desativar'}</button>)}<button disabled={busy} onClick={()=>void testar()} style={{background:'#10264C',color:'white',border:0,borderRadius:8,padding:'10px 16px',cursor:busy?'not-allowed':'pointer'}}>Enviar teste</button></div></div>;
+async function apiPush(body: object) {
+ const token=(await supabase?.auth.getSession())?.data.session?.access_token;
+ if(!token)throw Error('Sessão expirada.');
+ const r=await fetchGuia('/api/push',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const dados=await r.json();
+ if(!r.ok)throw Error(dados.error || 'Falha ao configurar notificações.');
+ return dados;
 }
-function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque}:{alertas:number|null;onBoletos:()=>void;baixo:number|null;validade:number|null;onEstoque:(m:string)=>void}){
+
+function ControlePushDispositivo({onAviso,pronto}:{onAviso:(mensagem:string)=>void;pronto:boolean}){
+ const [ativo,setAtivo]=useState<boolean|null>(null);
+ const [ocupado,setOcupado]=useState(false);
+ const [erroPush,setErroPush]=useState('');
+ useEffect(()=>{
+  if(!pronto||ocupado)return;
+  let vigente=true,consultando=false;
+  async function consultar(){
+   if(consultando||document.visibilityState==='hidden')return;
+   consultando=true;
+   try{
+    const registro='serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && Notification.permission==='granted'
+     ? await navigator.serviceWorker.getRegistration('/') : undefined;
+    const inscricao=await registro?.pushManager.getSubscription();
+    const ligado=inscricao ? Boolean((await apiPush({acao:'estado',endpoint:inscricao.endpoint})).ativo) : false;
+    if(vigente)setAtivo(ligado);
+   }catch{if(vigente)setAtivo(null);}
+   finally{consultando=false;}
+  }
+  void consultar();
+  const timer=window.setInterval(()=>void consultar(),60000);
+  window.addEventListener('focus',consultar);
+  window.addEventListener('online',consultar);
+  document.addEventListener('visibilitychange',consultar);
+  return()=>{vigente=false;window.clearInterval(timer);window.removeEventListener('focus',consultar);window.removeEventListener('online',consultar);document.removeEventListener('visibilitychange',consultar);};
+ },[pronto,ocupado]);
+ async function alternar(){
+  if(ocupado)return;
+  setOcupado(true);
+  setErroPush('');
+  try{
+   if(!window.isSecureContext)throw Error('Abra o EVOLUX por HTTPS ou pelo localhost para permitir notificações.');
+   if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))throw Error('Este navegador não oferece notificações neste dispositivo.');
+   if(!ativo){
+    if(Notification.permission==='denied')throw Error('Notificações bloqueadas. No ícone ao lado do endereço do site, altere Notificações para Permitir.');
+    if(await Notification.requestPermission()!=='granted')throw Error('Selecione Permitir no aviso do navegador e tente novamente.');
+   }
+   const registro=await navigator.serviceWorker.register('/sw.js',{scope:'/'});
+   const pronto=registro.active ? registro : await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<never>((_,rejeitar)=>setTimeout(()=>rejeitar(Error('O serviço demorou a iniciar. Tente novamente.')),8000)),
+   ]);
+   const atual=await pronto.pushManager.getSubscription();
+   if(ativo){
+    await apiPush({acao:'desativar'});
+    setAtivo(false);
+    await atual?.unsubscribe().catch(()=>false);
+    onAviso('Notificações desativadas neste dispositivo.');
+   }else{
+    const {chave}=await apiPush({acao:'chave'});
+    if(!chave)throw Error('Web Push ainda não está configurado.');
+    const bytes=Uint8Array.from(atob(chave.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(chave.length/4)*4,'=')),c=>c.charCodeAt(0));
+    if(atual){
+     const antiga=atual.options.applicationServerKey ? new Uint8Array(atual.options.applicationServerKey) : null;
+     const chaveMudou=!!antiga&&(antiga.length!==bytes.length||bytes.some((valor,i)=>valor!==antiga[i]));
+     const {recriar}=await apiPush({acao:'estado',endpoint:atual.endpoint});
+     if(chaveMudou||recriar)await atual.unsubscribe();
+    }
+    const inscricao=await pronto.pushManager.getSubscription()??await pronto.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+    await apiPush({acao:'ativar',inscricao:inscricao.toJSON()});
+    setAtivo(true);
+    onAviso('Notificações ativadas neste dispositivo.');
+   }
+  }catch(e){setErroPush(e instanceof Error?e.message:'Falha ao configurar notificações.');}
+  finally{setOcupado(false);}
+ }
+ return <div className="ev-push-controle"><button type="button" className="ev-top-exit ev-push-status" data-ativo={ativo===null ? "indefinido" : String(ativo)}
+  aria-pressed={ativo===true} aria-label={ativo ? "Desativar notificações neste dispositivo" : "Ativar notificações neste dispositivo"}
+  title={ativo ? "Notificações ativadas" : "Ativar notificações neste dispositivo"} disabled={!pronto||ocupado} onClick={()=>void alternar()}>
+  <Icon name="bell" size={20}/><span>{ocupado || ativo===null ? "…" : ativo ? "ON" : "OFF"}</span>
+ </button>{erroPush&&<p className="ev-push-erro" role="alert">{erroPush}</p>}</div>;
+}
+function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque,onAviso,pronto}:{pronto:boolean;onAviso:(mensagem:string)=>void;alertas:number|null;onBoletos:()=>void;baixo:number|null;validade:number|null;onEstoque:(m:string)=>void}){
  const [lista,setLista]=useState<SolicitacaoRemota[]>([]);
  const [aberta,setAberta]=useState(false);
  const [erro,setErro]=useState("");
@@ -133,11 +200,10 @@ function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque}:{alert
   if(ocupado)return;if(!window.confirm(decisao==="aprovar"?"Autorizar esta operação?":"Recusar esta solicitação?"))return;
   setOcupado(true);setErro("");try{await api({acao:"decidir",id,decisao});setLista(a=>a.filter(x=>x.id!==id));}catch(e){setErro(e instanceof Error?e.message:"Falha na decisão.");}finally{setOcupado(false);}
  }
- return <><button type="button" className="ev-top-exit" title="Central de notificações" aria-label={`Central de notificações: ${lista.length+(alertas??0)+(baixo??0)+(validade??0)} pendentes`} onClick={()=>setAberta(true)}><Icon name="bell" size={21}/>{lista.length+(alertas??0)+(baixo??0)+(validade??0)>0&&<span style={{background:"#b91c1c",borderRadius:12,padding:"2px 7px"}}>{lista.length+(alertas??0)+(baixo??0)+(validade??0)}</span>}</button>
+ return <><div className="ev-top-notificacoes"><ControlePushDispositivo pronto={pronto} onAviso={onAviso}/><button type="button" className="ev-top-exit ev-top-alertas" title="Central de notificações" aria-label={`Central de notificações: ${lista.length+(alertas??0)+(baixo??0)+(validade??0)} pendentes`} onClick={()=>setAberta(true)}><span>Alertas</span>{lista.length+(alertas??0)+(baixo??0)+(validade??0)>0&&<span style={{background:"#b91c1c",borderRadius:12,padding:"2px 7px"}}>{lista.length+(alertas??0)+(baixo??0)+(validade??0)}</span>}</button></div>
  {aberta&&<div role="presentation" style={{position:"fixed",inset:0,zIndex:3000,background:"#07162f99",display:"grid",placeItems:"center",padding:12}}><section role="dialog" aria-modal="true" aria-label="Central de notificações" style={{background:"white",color:"#10234b",width:"min(680px,100%)",maxHeight:"90dvh",borderRadius:16,overflow:"auto"}}>
  <div style={{background:"#10264C",color:"white",padding:"16px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong style={{display:"flex",alignItems:"center",gap:10}}><Icon name="bell" size={22}/>Central de Notificações</strong><button type="button" aria-label="Fechar" onClick={()=>setAberta(false)} style={{background:"transparent",border:0,color:"white",fontSize:24,cursor:"pointer"}}>×</button></div>
- <div style={{padding:20,display:"grid",gap:12}}>
- <PushDispositivo/>
+ <div className="ev-central-notificacoes-corpo">
  {([
  {icon:"cart",cor:"#A66300",bg:"#FFF4DF",titulo:"Reposição de mercadorias",desc:"Produtos com estoque de 2 unidades ou menos",n:baixo,acao:()=>{setAberta(false);onEstoque("reposicao")}},
  {icon:"bell",cor:"#D32232",bg:"#FEE9E9",titulo:"Controle de validade",desc:"Lotes vencidos ou vencendo em até 30 dias",n:validade,acao:()=>{setAberta(false);onEstoque("validade")}},
@@ -158,15 +224,20 @@ export default function Dashboard() {
   const [menuSuperior,setMenuSuperior]=useState<"Cadastros"|"Lançamentos"|"Relatórios"|"Estoque"|null>(null);
   const cadastrosMenuAberto = menuSuperior === "Cadastros";
   const [relatorioAberto,setRelatorioAberto]=useState("");
+  const [contasAba,setContasAba]=useState<"pagar"|"receber"|null>(null);
   const [relatorioDados,setRelatorioDados]=useState<Record<string,unknown>[]>([]);
   const [relatorioErro,setRelatorioErro]=useState("");
   const [relatorioCarregando,setRelatorioCarregando]=useState(false);
-  const [kpis,setKpis]=useState<{vendas:number;recebimentos:number|null;estoque:number;produtos:number;pendentes:number|null;vencidos:number|null;alertas:number|null;recentes:{id:string;numero:number;total:number;criada_em:string}[]}|null>(null);
+  const [kpis,setKpis]=useState<{vendas:number;recebimentos:number|null;pendentes:number|null;vencidos:number|null;alertas:number|null;recentes:{id:string;numero:number;total:number;criada_em:string}[]}|null>(null);
   const [erroKpis,setErroKpis]=useState("");
   const [crediarioAberto,setCrediarioAberto]=useState(false);
+  const [clienteCrediario,setClienteCrediario]=useState<{id:string;nome:string}|null>(null);
+  const [resumoCrediario,setResumoCrediario]=useState<{aberto:number;vencido:number}|null>(null);
   const [receitasAberto,setReceitasAberto]=useState(false);
   const [boletosAberto,setBoletosAberto]=useState("");
+  const [unidadesAbertas,setUnidadesAbertas]=useState(false);
   const [bancosAberto,setBancosAberto]=useState(false);
+  const [bancosCadastro,setBancosCadastro]=useState(false);
   const [backupAberto,setBackupAberto]=useState(false);
   const [backupUltimo,setBackupUltimo]=useState("");
   const tokenGestao=useCallback(async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;},[]);
@@ -201,10 +272,16 @@ export default function Dashboard() {
    const alternarOrdenacao = (campo: "codigo" | "codigo_barras" | "descricao" | "preco_custo" | "preco_venda" | "estoque_atual") => setOrdenacaoProdutos(atual => atual?.campo === campo ? {campo, direcao: atual.direcao === "asc" ? "desc" : "asc"} : {campo, direcao: "asc"});
    const tituloOrdenavel = (campo: "codigo" | "codigo_barras" | "descricao" | "preco_custo" | "preco_venda" | "estoque_atual", titulo: string) => <button type="button" className="ev-ean-sort" onClick={() => alternarOrdenacao(campo)} title={`Ordenar por ${titulo}`} aria-label={`Ordenar por ${titulo}${ordenacaoProdutos?.campo === campo ? `, ordem ${ordenacaoProdutos.direcao === "asc" ? "crescente" : "decrescente"}` : ""}`}>{titulo} <span aria-hidden="true">{ordenacaoProdutos?.campo === campo ? (ordenacaoProdutos.direcao === "asc" ? "↑" : "↓") : "↕"}</span></button>;
   const [empresaId, setEmpresaId] = useState("");
+  useEffect(()=>{
+    if(!empresaId)return;
+    let ativo=true;
+    async function carregar(){try{const token=await tokenGestao();const r=await fetchGuia('/api/crediario?resumo=1',{headers:{Authorization:`Bearer ${token}`}});if(r.ok){const d=await r.json();if(ativo)setResumoCrediario(d.resumo);}}catch{}}
+    void carregar();window.addEventListener('focus',carregar);return()=>{ativo=false;window.removeEventListener('focus',carregar);};
+  },[empresaId,tokenGestao]);
   useEffect(()=>{if(!empresaId)return;estoqueFalhou.current=false;void atualizarEstoque();const t=window.setInterval(()=>{if(document.visibilityState==='visible')void atualizarEstoque();},30000);return()=>window.clearInterval(t);},[empresaId,atualizarEstoque]);
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [totalProdutos, setTotalProdutos] = useState<number | null>(null);
-  const produtosOrdenados = useMemo(()=>produtosAberto ? produtos.filter(p => [p.descricao, String(p.codigo), p.codigo_barras ?? ""].some(v => v.toLowerCase().includes(pesquisaProduto.toLowerCase()))).sort((a,b) => { if (!ordenacaoProdutos) return 0; const campo=ordenacaoProdutos.campo; const multiplicador=ordenacaoProdutos.direcao === "asc" ? 1 : -1; if (campo === "descricao" || campo === "codigo_barras") return multiplicador * String(a[campo] ?? "").localeCompare(String(b[campo] ?? ""), "pt-BR", {numeric:campo === "codigo_barras", sensitivity:"base"}); return multiplicador * (Number(a[campo]) - Number(b[campo])); }) : [],[produtos, pesquisaProduto, ordenacaoProdutos, produtosAberto]);
+  const produtosOrdenados = useMemo(()=>produtosAberto ? [...produtos].sort((a,b) => { if (!ordenacaoProdutos) return 0; const campo=ordenacaoProdutos.campo; const multiplicador=ordenacaoProdutos.direcao === "asc" ? 1 : -1; if (campo === "descricao" || campo === "codigo_barras") return multiplicador * String(a[campo] ?? "").localeCompare(String(b[campo] ?? ""), "pt-BR", {numeric:campo === "codigo_barras", sensitivity:"base"}); return multiplicador * (Number(a[campo]) - Number(b[campo])); }) : [],[produtos, pesquisaProduto, ordenacaoProdutos, produtosAberto]);
   const produtosEncontrados = produtosOrdenados.length;
   const [carregandoProdutos, setCarregandoProdutos] = useState(false);
   const [erroProdutos, setErroProdutos] = useState("");
@@ -226,9 +303,21 @@ export default function Dashboard() {
   const ultimaCompra = movimentos.find(m=>m.tipo==="entrada" && !estornadas.has(m.id));
   const linhasHistorico = movimentos.filter(m=>abaHistorico==="entrada" ? m.tipo==="entrada" && (exibirEstornadas || !estornadas.has(m.id)) : m.tipo==="saida" && (abaHistorico==="estorno" ? m.motivo?.startsWith("Estorno NF-e ") : !m.motivo?.startsWith("Estorno NF-e ")));
 
-  const [editandoId, setEditandoId] = useState<string | null>(null);
-  const [apagando, setApagando] = useState(false);
   const [abaProduto, setAbaProduto] = useState<"dados" | "grade" | "fornecedores">("dados");
+  const [editandoId, setEditandoId] = useState<string | null>(null);
+  const atualizarCodigoDaGrade=useCallback((codigo:string)=>{
+    setFormProduto(atual=>atual.codigo_barras ? atual : {...atual,codigo_barras:codigo});
+    setProdutos(atuais=>atuais.map(p=>p.id===editandoId&&p.codigo_barras!==codigo?{...p,codigo_barras:codigo}:p));
+  },[editandoId]);
+  useEffect(()=>{
+    if(!cadastroAberto||abaProduto!=="dados"||!editandoId||!empresaId||!supabase)return;
+    let ativo=true;
+    void supabase.from('produtos').select('codigo_barras').eq('empresa_id',empresaId).eq('id',editandoId).maybeSingle().then(({data})=>{
+      if(ativo&&data?.codigo_barras)atualizarCodigoDaGrade(data.codigo_barras);
+    });
+    return()=>{ativo=false;};
+  },[cadastroAberto,abaProduto,editandoId,empresaId,atualizarCodigoDaGrade]);
+  const [apagando, setApagando] = useState(false);
 
   // Apenas um cadastro principal por vez; preserva sub-janelas do cadastro ativo.
   function abrirJanela(tipo: "produtos"|"clientes"|"fornecedores"|"empresa"|"caixa"|"notas"|"xml"|"entradas"|"despesas"|"usuarios"|"pagamentos"|"livro"|"financeiro") {
@@ -268,7 +357,9 @@ export default function Dashboard() {
   }
   function abrirCadastroMenu(acao: string) {
     setMenuSuperior(null);
-    if(acao==="bancos"){setBancosAberto(true);return;}
+    if(acao==="unidades"){setUnidadesAbertas(true);return;}
+    if(acao==="backup"){setBackupAberto(true);return;}
+    if(acao==="bancos"){setBancosCadastro(true);setBancosAberto(true);return;}
     if (acao === "produtos" || acao === "clientes" || acao === "fornecedores" || acao === "empresa" || acao === "despesas" || acao === "usuarios" || acao === "pagamentos" || acao === "taxas_cartoes") abrirJanela(acao === "taxas_cartoes" ? "pagamentos" : acao);
     else { setMenuSuperior(null); setAviso("Funcionalidade ainda em desenvolvimento."); }
   }
@@ -299,7 +390,7 @@ export default function Dashboard() {
     finally{setBackupOcupado(false);}
   }
   async function abrirRelatorio(tipo:string){
-    setMenuSuperior(null);if(tipo==="pendentes"){setBoletosAberto("alertas");return;}setRelatorioAberto(tipo);if(tipo==="vendas"||tipo==="acessos"||tipo.startsWith("gerencial:"))return;setRelatorioDados([]);setRelatorioErro("");setRelatorioCarregando(true);
+    setMenuSuperior(null);if(tipo==="pendentes"){setBoletosAberto("alertas");return;}setRelatorioAberto(tipo);if(tipo==="financeiros"||tipo==="movimentacoes"||tipo==="vendas"||tipo==="acessos"||tipo.startsWith("gerencial:"))return;setRelatorioDados([]);setRelatorioErro("");setRelatorioCarregando(true);
     try{
       if(!supabase)throw new Error("Conexão indisponível.");
       const {data:{session}}=await supabase.auth.getSession();
@@ -312,7 +403,7 @@ export default function Dashboard() {
   }
   function abrirLancamento(tipo:string){
     setMenuSuperior(null);
-    if(tipo==="contas"){abrirJanela("despesas");return;}
+    if(tipo==="contas"){setContasAba("pagar");return;}
     if(tipo==="movimentacao"){abrirJanela("caixa");return;}
     if(tipo==="segunda_via"){setVendasLancamento("segunda_via");return;}
     if(tipo==="cancelamento"){setVendasLancamento("cancelamento");return;}
@@ -330,12 +421,11 @@ export default function Dashboard() {
       const inicioHoje=new Date(hoje+"T00:00:00-03:00").toISOString();
       const fimHoje=new Date(new Date(inicioHoje).getTime()+86400000).toISOString();
       const prazo=new Date(new Date(inicioHoje).getTime()+3*86400000).toISOString().slice(0,10);
-      async function recebimentosMes(){try{const token=await tokenGestao();const r=await fetchGuia(`/api/financeiro?mes=${encodeURIComponent(mes)}`,{headers:{Authorization:`Bearer ${token}`},cache:"no-store"});const d=await r.json();if(!r.ok||!Array.isArray(d.fechamentos))throw Error(d.error||"Livro de Caixa indisponível");return totalLivroCaixa(d.fechamentos);}catch{return null;}}
-      async function estoqueAtual(){let total=0,produtos=0;for(let i=0;;i+=500){const r=await db.from("produtos").select("estoque_atual").eq("empresa_id",empresaId).eq("ativo",true).order("id").range(i,i+499);if(r.error)throw r.error;produtos+=r.data.length;total+=r.data.reduce((a,v)=>a+Number(v.estoque_atual||0),0);if(r.data.length<500)return {total,produtos};}}
+      async function recebimentosMes(){try{const token=await tokenGestao();const r=await fetchGuia(`/api/financeiro?mes=${encodeURIComponent(mes)}`,{headers:{Authorization:`Bearer ${token}`},cache:"no-store"});const d=await r.json();if(!r.ok||!Array.isArray(d.fechamentos)||d.pendencias?.length)throw Error(d.error||"Livro de Caixa indisponível");return totalLivroCaixa(d.fechamentos);}catch{return null;}}
       async function boletos(){try{const token=await tokenGestao();const r=await fetchGuia("/api/boletos",{headers:{Authorization:`Bearer ${token}`},cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();const rows=(d.rows as {situacao:string;valor:number;vencimento:string}[]).filter(x=>x.situacao==="pendente");return {pendentes:rows.reduce((a,x)=>a+Number(x.valor),0),vencidos:rows.filter(x=>x.vencimento<hoje).reduce((a,x)=>a+Number(x.valor),0),alertas:rows.filter(x=>x.vencimento<=prazo).length};}catch{return {pendentes:null,vencidos:null,alertas:null};}}
-      const [dia,mesTotal,estoque,rec,b]=await Promise.all([db.from("vendas").select("id",{count:"exact",head:true}).eq("empresa_id",empresaId).eq("situacao","concluida").gte("criada_em",inicioHoje).lt("criada_em",fimHoje),recebimentosMes(),estoqueAtual(),db.from("vendas").select("id,numero,total,criada_em").eq("empresa_id",empresaId).eq("situacao","concluida").order("criada_em",{ascending:false}).limit(6),boletos()]);
+      const [dia,mesTotal,rec,b]=await Promise.all([db.from("vendas").select("id",{count:"exact",head:true}).eq("empresa_id",empresaId).eq("situacao","concluida").gte("criada_em",inicioHoje).lt("criada_em",fimHoje),recebimentosMes(),db.from("vendas").select("id,numero,total,criada_em").eq("empresa_id",empresaId).eq("situacao","concluida").order("criada_em",{ascending:false}).limit(6),boletos()]);
       if(dia.error||rec.error)throw dia.error||rec.error;
-      if(ativo){setKpis({vendas:dia.count||0,recebimentos:mesTotal,estoque:estoque.total,produtos:estoque.produtos,recentes:rec.data||[],...b});setErroKpis("");}
+      if(ativo){setKpis({vendas:dia.count||0,recebimentos:mesTotal,recentes:rec.data||[],...b});setErroKpis("");}
       }catch{if(ativo)setErroKpis("Não foi possível atualizar os indicadores. Tentaremos novamente automaticamente.");}finally{ocupado=false;}
     }
     void atualizar();const timer=window.setInterval(()=>void atualizar(),30000);window.addEventListener("focus",atualizar);return()=>{ativo=false;window.clearInterval(timer);window.removeEventListener("focus",atualizar);};
@@ -353,14 +443,14 @@ export default function Dashboard() {
 
   useEffect(()=>{if(!financeiroAberto)return;const fechar=(e:KeyboardEvent)=>{if(e.key==="Escape")setFinanceiroAberto(false)};window.addEventListener("keydown",fechar);return()=>window.removeEventListener("keydown",fechar);},[financeiroAberto]);
   // Atalhos do painel: F1 Produtos, F2 Venda, F3 Caixa, F4 Financeiro,
-  // F5 Livro de Caixa, F6 Notas Fiscais, F7 Backup, F8 Clientes.
+  // F5 Livro de Caixa, F6 Notas Fiscais, F8 Clientes.
   // Não interceptar teclas quando houver janelas abertas ou campos em edição.
   useEffect(() => {
     function atalhosPainel(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (loading || !empresaId || erro || saindo || trocandoUsuario || document.querySelector('[role="dialog"], [aria-modal="true"], .ev-product-overlay')) return;
       if (vendasLancamento || empresaAberta || menuSuperior || produtosAberto || clientesAberto || fornecedoresAberto || despesasAberto || usuariosAberto || importacaoXmlAberta ||
-          notasEntradaAbertas || menuNotasAberto || cadastroAberto || historicoAberto || caixaAberto || livroAberto || financeiroAberto || boletosAberto || bancosAberto || backupAberto || relatorioAberto || pagamentosAberto) return;
+          notasEntradaAbertas || menuNotasAberto || cadastroAberto || historicoAberto || caixaAberto || livroAberto || financeiroAberto || contasAba || boletosAberto || unidadesAbertas || bancosAberto || backupAberto || relatorioAberto || pagamentosAberto) return;
       const alvo = event.target as HTMLElement | null;
       if (alvo?.closest("input, textarea, select, [contenteditable='true']")) return;
 
@@ -373,9 +463,6 @@ export default function Dashboard() {
         event.preventDefault(); abrirJanela("financeiro");
       } else if (event.key === "F5") {
         event.preventDefault(); abrirJanela("livro");
-      } else if (event.key === "F7") {
-        event.preventDefault(); setBackupAberto(true);
-
       } else if (event.key === "F6") {
         event.preventDefault(); abrirJanela("notas");
       }
@@ -383,7 +470,7 @@ export default function Dashboard() {
     window.addEventListener("keydown", atalhosPainel);
     return () => window.removeEventListener("keydown", atalhosPainel);
   }, [vendasLancamento, empresaAberta, menuSuperior, produtosAberto, clientesAberto, fornecedoresAberto, despesasAberto, importacaoXmlAberta,
-      notasEntradaAbertas, menuNotasAberto, cadastroAberto, historicoAberto, caixaAberto, livroAberto, financeiroAberto, boletosAberto, bancosAberto, backupAberto, relatorioAberto, pagamentosAberto, usuariosAberto, loading, empresaId, erro, saindo, trocandoUsuario, router]);
+      notasEntradaAbertas, menuNotasAberto, cadastroAberto, historicoAberto, caixaAberto, livroAberto, financeiroAberto, contasAba, boletosAberto, unidadesAbertas, bancosAberto, backupAberto, relatorioAberto, pagamentosAberto, usuariosAberto, loading, empresaId, erro, saindo, trocandoUsuario, router]);
 
   useEffect(()=>{
     if(!caixaAberto)return;
@@ -396,14 +483,14 @@ export default function Dashboard() {
     let ativo = true;
     async function carregar() {
       if (!supabase) { setErro("Conexão não configurada."); setLoading(false); return; }
-      const {data:{session}}=await supabase.auth.getSession();
+      const {data:{session},error:erroAuth}=await supabase.auth.getSession();
+      if(erroAuth&&(!erroAuth.status||erroAuth.status===429||erroAuth.status>=500))throw Error('Falha temporária ao verificar a sessão.');
       if(!session){window.location.replace('/');return;}
-      const individual=await fetchGuia('/api/funcionarios/validar',{headers:{Authorization:`Bearer ${session.access_token}`}});
-      if(!individual.ok){window.location.replace(window.matchMedia('(display-mode: standalone)').matches||(navigator as Navigator & {standalone?:boolean}).standalone?'/':'/selecionar-usuario');return;}
-      const identidade=await individual.json();if(identidade.funcionarioId!==sessionStorage.getItem('evolux_funcionario_validado')||identidade.empresaId!==sessionStorage.getItem('evolux_empresa_selecionada')){window.location.replace('/selecionar-usuario');return;}if(identidade.papel!=='administrador'){window.location.replace('/pdv');return;}
-      const { data: { user }, error } = await supabase.auth.getUser();
-      if (!ativo) return;
-      if (error || !user) { window.location.replace("/"); return; }
+      const identidade=await validarOuRestaurarFuncionario(session.access_token);
+      if(!ativo)return;
+      if(!identidade){window.location.replace('/selecionar-usuario');return;}
+      if(identidade.papel!=='administrador'){window.location.replace('/pdv');return;}
+      const user = session.user;
       const {data: acesso}=await supabase.from("empresa_usuarios").select("papel").eq("usuario_id",user.id).eq("empresa_id",identidade.empresaId).maybeSingle();
       if(acesso?.papel!=="administrador") {window.location.replace("/pdv");return;}
       const {data: perfil}=await supabase.from("evolux_usuarios_acesso").select("ativo").eq("usuario_id",user.id).maybeSingle();
@@ -468,25 +555,16 @@ export default function Dashboard() {
   async function apagarProduto() {
     if (!supabase || !empresaId || !selecionado || apagando) return;
     const alvo = selecionado;
-    if (!window.confirm(`Deseja apagar o produto ${alvo.codigo} — ${alvo.descricao}?\n\nProdutos com histórico não serão excluídos; serão desativados.`)) return;
+    if (!window.confirm(`Deseja apagar o produto ${alvo.codigo} — ${alvo.descricao}?\n\nSomente produtos sem saldo, movimentações ou vínculos podem ser apagados.`)) return;
     setApagando(true); setErroProdutos("");
-    const { count, error: consultaErro } = await supabase.from("produto_movimentacoes")
-      .select("id", { count: "exact", head: true }).eq("empresa_id", empresaId).eq("produto_id", alvo.id);
-    if (consultaErro || count === null) {
-      setErroProdutos("Não foi possível verificar o histórico. Nenhum produto foi apagado."); setApagando(false); return;
-    }
-    if (count > 0) {
-      const { data, error } = await supabase.from("produtos").update({ ativo: false })
-        .eq("empresa_id", empresaId).eq("id", alvo.id).select("id");
-      if (error || !data?.length) setErroProdutos("Não foi possível desativar o produto. Verifique suas permissões.");
-      else { setSelecionado(null); await carregarProdutos(); window.alert("Produto com histórico desativado para preservar as movimentações."); }
-    } else {
-      const { data, error } = await supabase.from("produtos").delete()
-        .eq("empresa_id", empresaId).eq("id", alvo.id).select("id");
-      if (error || !data?.length) setErroProdutos("Não foi possível apagar o produto. Confira a permissão de exclusão no Supabase.");
-      else { setSelecionado(null); await carregarProdutos(); }
-    }
-    setApagando(false);
+    try {
+      const token=await tokenGestao();
+      const resposta=await fetchGuia("/api/produtos?id="+encodeURIComponent(alvo.id),{method:"DELETE",headers:{Authorization:"Bearer "+token}});
+      const json=await resposta.json();
+      if(!resposta.ok)throw Error(json.error||"Não foi possível apagar o produto.");
+      setSelecionado(null); await carregarProdutos();
+    } catch(e){window.alert(e instanceof Error?e.message:"Falha ao excluir o produto.");}
+    finally {setApagando(false);}
   }
 
   async function abrirHistorico(produto: Produto) {
@@ -523,7 +601,7 @@ export default function Dashboard() {
     setCarregandoProdutos(true);
     setErroProdutos("");
     try {
-      const todos = await pesquisarProdutos(supabase,empresaId,pesquisaProduto,false,50);
+      const todos = await pesquisarProdutos(supabase,empresaId,pesquisaProduto,false,null,true);
       if(seq!==consultaProdutosSeq.current)return;
       setProdutos(todos as Produto[]);
     } catch (error) {
@@ -586,7 +664,7 @@ export default function Dashboard() {
           preco_custo: custo, preco_custo_st: custoSt, estoque_atual: 0, estoque_minimo: 0 });
     if (error) {
       setSalvandoProduto(false);
-      setFormErro(error.code === "23505" ? "Este código de barras já está cadastrado nesta empresa." : `Não foi possível salvar: ${error.message}`);
+      setFormErro(error.details === "produto_descricao" ? error.message : error.code === "23505" && !error.message.includes("produto principal") ? "Este código de barras já está cadastrado nesta empresa." : `Não foi possível salvar: ${error.message}`);
       return;
     }
     if (editandoId) {
@@ -654,49 +732,45 @@ export default function Dashboard() {
   return <main className="ev-dashboard">
     <header className="ev-header">
       <div className="ev-header-inner">
-        <div className="ev-brand ev-brand-modelo2"><img src="/evolux-logo.svg" alt="" width="39" height="39"/><strong>EVOLU<span>X</span></strong><i/><span className="ev-brand-sub">Gestão Empresarial</span></div>
+        <div className="ev-brand ev-brand-modelo2"><strong>EVOLU<span>X</span></strong></div>
         <div className="ev-company" title={nome || "Empresa"}><Icon name="home" size={20}/><span>{loading ? "Carregando empresa..." : nome || "Empresa"}</span></div>
         <div className="ev-user"><Icon name="users" size={20}/><span>{usuario || "Usuário"}<small>Conta autenticada</small></span></div>
-        <CentralAutorizacoes baixo={estoqueErro?null:baixo} validade={estoqueErro?null:validadeAlertas} onEstoque={setRelatorioAberto} alertas={kpis?.alertas??null} onBoletos={()=>setBoletosAberto("alertas")}/>
-        <button className="ev-top-exit" type="button" onClick={()=>void trocarUsuario()} disabled={trocandoUsuario}>{trocandoUsuario?'Trocando...':'Trocar usuário'}</button>
-        <button className="ev-top-exit" type="button" onClick={sair} disabled={saindo}><Icon name="logout" size={19}/>{saindo ? "Saindo..." : "Sair"}</button>
+        <CentralAutorizacoes pronto={!loading&&!!empresaId} onAviso={setAviso} baixo={estoqueErro?null:baixo} validade={estoqueErro?null:validadeAlertas} onEstoque={setRelatorioAberto} alertas={kpis?.alertas??null} onBoletos={()=>setBoletosAberto("alertas")}/>
+        <button className="ev-top-exit ev-top-conta-acao" type="button" onClick={()=>void trocarUsuario()} disabled={trocandoUsuario}><Icon name="users" size={19}/>{trocandoUsuario?'Trocando...':'Trocar usuário'}</button>
+        <button className="ev-top-exit ev-top-conta-acao ev-top-sair" type="button" onClick={sair} disabled={saindo}><Icon name="logout" size={19}/>{saindo ? "Saindo..." : "Sair"}</button>
       </div>
     </header>
     <nav className="ev-tabs" aria-label="Menu superior">
       <div className="ev-cadastros-anchor">
         <button type="button" className={cadastrosMenuAberto?"active":""} aria-expanded={cadastrosMenuAberto} aria-haspopup="menu" onClick={()=>{setAviso("");setMenuSuperior(v=>v==="Cadastros"?null:"Cadastros")}}>Cadastros <span aria-hidden="true">▾</span></button>
         {cadastrosMenuAberto&&<div className="ev-cadastros-menu" role="menu" aria-label="Cadastros">
-          {([["usuarios","Cadastro de administradores e vendedores","♧"],["clientes","Cadastro de clientes","♙"],["despesas","Categorias de despesas","▤"],["bancos","Bancos e contas bancárias","▦"],["fornecedores","Cadastro de fornecedores","▤"],["pagamentos","Cadastro de formas de pagamento","▦"],["taxas_cartoes","Cadastro de taxas de cartões","▦"],["empresa","Cadastro de informações da empresa","⌂"],["produtos","Cadastro de produtos","▣"]] as const).map(([acao,titulo,icone])=><button key={acao} type="button" role="menuitem" onClick={()=>abrirCadastroMenu(acao)}><span className="ev-cadastros-icone" aria-hidden="true">{icone}</span><span>{titulo}</span></button>)}
+          {([["unidades","Unidades de medida","box"],["usuarios","Usuários","users"],["clientes","Clientes","users"],["despesas","Categorias de despesas","file"],["backup","Backup de cadastros","cloud"],["bancos","Bancos e contas bancárias","wallet"],["fornecedores","Fornecedores","truck"],["pagamentos","Formas de pagamento","wallet"],["taxas_cartoes","Taxas de cartões","wallet"],["empresa","Empresa","home"],["produtos","Produtos","box"]] as const).slice().sort((a,b)=>a[1].localeCompare(b[1],"pt-BR")).map(([acao,titulo,icone])=><button key={acao} type="button" role="menuitem" onClick={()=>abrirCadastroMenu(acao)}><span className="ev-cadastros-icone" aria-hidden="true"><Icon name={icone} size={19}/></span><span>{titulo}</span></button>)}
+        </div>}
+      </div>
+      <div className="ev-cadastros-anchor">
+        <button type="button" className={menuSuperior==="Estoque"?"active":""} aria-expanded={menuSuperior==="Estoque"} aria-haspopup="menu" onClick={()=>setMenuSuperior(v=>v==="Estoque"?null:"Estoque")}>Estoque ▾</button>
+        {menuSuperior==="Estoque"&&<div className="ev-cadastros-menu" role="menu" aria-label="Estoque">
+          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("");abrirJanela("produtos");}}><span className="ev-cadastros-icone"><Icon name="box" size={19}/></span><span>Consulta de estoque</span></button>
+          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("validade");void atualizarEstoque();}}><span className="ev-cadastros-icone"><Icon name="bell" size={19}/></span><span>Controle de validade</span></button>
+          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("gerencial:negativo");}}><span className="ev-cadastros-icone"><Icon name="file" size={19}/></span><span>Relatórios de estoque</span></button>
+          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("reposicao");void atualizarEstoque();}}><span className="ev-cadastros-icone"><Icon name="cart" size={19}/></span><span>Reposição de mercadorias</span></button>
         </div>}
       </div>
       {(["Lançamentos","Relatórios"] as const).map(item=><div key={item} className="ev-cadastros-anchor">
         <button type="button" className={menuSuperior===item?"active":""} aria-expanded={menuSuperior===item} aria-haspopup="menu" onClick={()=>{setMenuSuperior(v=>v===item?null:item)}}>{item} ▾</button>
         {menuSuperior===item&&<div className="ev-cadastros-menu" role="menu">
           {item==="Lançamentos"?<>
-            <button onClick={()=>abrirLancamento("contas")}>Contas a pagar e a receber</button>
-            <button onClick={()=>abrirLancamento("segunda_via")}>Imprimir 2ª via de recibo de venda</button>
-            <button onClick={()=>abrirLancamento("cancelamento")}>Cancelar venda realizada</button>
-            <button onClick={()=>abrirLancamento("movimentacao")}>Movimentação de caixa</button>
+            {([["cancelamento","Cancelar venda","logout"],["contas","Contas a pagar e a receber","wallet"],["segunda_via","Imprimir 2ª via","file"],["movimentacao","Movimentação de caixa","cash"]] as const).slice().sort((a,b)=>a[1].localeCompare(b[1],"pt-BR")).map(([acao,titulo,icone])=><button key={acao} type="button" role="menuitem" onClick={()=>abrirLancamento(acao)}><span className="ev-cadastros-icone"><Icon name={icone} size={19}/></span><span>{titulo}</span></button>)}
           </>:<>
-            {([["vendas","Relatório geral de movimentação em vendas"],["gerencial:periodo","Vendas por período"],["gerencial:taxas","Relatórios financeiros gerenciais"],["pendentes","Pagamentos pendentes da empresa"],["balancete","Balanço e balancete financeiro"],["acessos","Histórico de acesso ao sistema"],["informacoes","Informações gerais"]] as const).map(([tipo,titulo])=><button key={tipo} onClick={()=>void abrirRelatorio(tipo)}>{titulo}</button>)}
+            {([["balancete","Balanço e balancete","book"],["acessos","Histórico de acessos","users"],["informacoes","Informações gerais","file"],["movimentacoes","Movimentações gerais","cash"],["gerencial:dias","Dias com mais vendas","cart"],["gerencial:ranking","Produtos mais vendidos","box"],["gerencial:menos","Produtos menos vendidos","box"],["gerencial:parados","Produtos sem movimentação","box"],["gerencial:vendedores","Vendedores com mais vendas","users"],["pendentes","Pagamentos pendentes","wallet"],["financeiros","Relatórios financeiros","cash"],["vendas","Relatório de vendas","cart"],["gerencial:periodo","Vendas por período","cart"]] as const).slice().sort((a,b)=>a[1].localeCompare(b[1],"pt-BR")).map(([tipo,titulo,icone])=><button key={tipo} type="button" role="menuitem" onClick={()=>void abrirRelatorio(tipo)}><span className="ev-cadastros-icone"><Icon name={icone} size={19}/></span><span>{titulo}</span></button>)}
           </>}
         </div>}
       </div>)}
-      <div className="ev-cadastros-anchor">
-        <button type="button" className={menuSuperior==="Estoque"?"active":""} aria-expanded={menuSuperior==="Estoque"} aria-haspopup="menu" onClick={()=>setMenuSuperior(v=>v==="Estoque"?null:"Estoque")}>Estoque ▾</button>
-        {menuSuperior==="Estoque"&&<div className="ev-cadastros-menu" role="menu" aria-label="Estoque">
-          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("reposicao");void atualizarEstoque();}}>Reposição de mercadorias</button>
-          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("validade");void atualizarEstoque();}}>Controle de validade</button>
-          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("gerencial:negativo");}}>Relatórios de estoque</button>
-          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("");abrirJanela("produtos");}}>Consulta de estoque</button>
-        </div>}
-      </div>
       <div className="ev-cadastros-anchor" style={{marginLeft:"auto",padding:"6px 16px",display:"flex",alignItems:"center"}}><button type="button" style={{display:"inline-flex",alignItems:"center",justifyContent:"center",gap:8,background:"#102653",color:"#fff",border:"1px solid #102653",borderRadius:8,padding:"10px 16px",height:"auto",minHeight:38,cursor:"pointer",whiteSpace:"nowrap",fontWeight:600}} onClick={()=>{setMenuSuperior(null);setRelatorioAberto("vendas-rapido");}}><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 17v-3m4 3v-6m4 6v-4"/></svg>Relatório de Vendas</button></div>
     </nav>
     <div className="ev-toolbar" role="navigation" aria-label="Acesso rápido">
       <div className="ev-toolbar-scroll">
-        {menu.map(item => <button type="button" key={item.label} title={item.detail} onClick={() => { if (item.label === "Produtos") { abrirJanela("produtos"); } else if (item.label === "Clientes") { abrirJanela("clientes"); } else if (item.label === "Vender (PDV)") { router.push("/pdv"); } else if (item.label === "Caixa") { abrirJanela("caixa"); } else if (item.label === "Livro de Caixa") { abrirJanela("livro"); } else if (item.label === "Financeiro") { abrirJanela("financeiro"); } else if (item.label === "Notas Fiscais") { abrirJanela("notas"); } else if(item.label==="Backup"){setBackupAberto(true);}else setAviso(`${item.label}: módulo ainda em desenvolvimento.`); }}><Icon name={item.icon} size={30}/><span>{item.label}</span>{({"Produtos":"F1","Vender (PDV)":"F2","Clientes":"F8","Caixa":"F3","Financeiro":"F4","Livro de Caixa":"F5","Notas Fiscais":"F6","Backup":"F7"} as Record<string,string>)[item.label] && <small className="ev-toolbar-hotkey">{({"Produtos":"F1","Vender (PDV)":"F2","Clientes":"F8","Caixa":"F3","Financeiro":"F4","Livro de Caixa":"F5","Notas Fiscais":"F6","Backup":"F7"} as Record<string,string>)[item.label]}</small>}</button>)}
-        <button type="button" onClick={sair} disabled={saindo}><Icon name="logout" size={30}/><span>Sair</span></button>
+        {[...menu].sort((a,b)=>a.label.localeCompare(b.label,"pt-BR")).map(item => <button type="button" key={item.label} title={item.detail} onClick={() => { if (item.label === "Produtos") { abrirJanela("produtos"); } else if (item.label === "Clientes") { abrirJanela("clientes"); } else if (item.label === "Vender (PDV)") { router.push("/pdv"); } else if (item.label === "Caixa") { abrirJanela("caixa"); } else if (item.label === "Livro de Caixa") { abrirJanela("livro"); } else if (item.label === "Financeiro") { abrirJanela("financeiro"); } else if (item.label === "Notas Fiscais") { abrirJanela("notas"); } else setAviso(`${item.label}: módulo ainda em desenvolvimento.`); }}><Icon name={item.icon} size={30}/><span>{item.label}</span>{({"Produtos":"F1","Vender (PDV)":"F2","Clientes":"F8","Caixa":"F3","Financeiro":"F4","Livro de Caixa":"F5","Notas Fiscais":"F6"} as Record<string,string>)[item.label] && <small className="ev-toolbar-hotkey">{({"Produtos":"F1","Vender (PDV)":"F2","Clientes":"F8","Caixa":"F3","Financeiro":"F4","Livro de Caixa":"F5","Notas Fiscais":"F6"} as Record<string,string>)[item.label]}</small>}</button>)}
       </div>
     </div>
     <section className="ev-content">
@@ -709,14 +783,21 @@ export default function Dashboard() {
           {([
             ["cart","blue","Vendas (hoje)",kpis?.vendas,"Consultar vendas",()=>setRelatorioAberto("dia")],
             ["wallet","green","Recebimentos (mês)",kpis?.recebimentos!=null?moeda(kpis.recebimentos):null,"Abrir Livro de Caixa — fechamentos aprovados",()=>abrirJanela("livro")],
-            ["box","blue","Produtos cadastrados",kpis?.produtos.toLocaleString("pt-BR"),"Produtos ativos",()=>abrirJanela("produtos")],
-            ["layers","amber","Unidades em estoque",kpis?.estoque.toLocaleString("pt-BR",{maximumFractionDigits:3}),"Consultar estoque",()=>abrirJanela("produtos")],
+            ["wallet","green","Crediário",resumoCrediario?moeda(resumoCrediario.aberto):null,resumoCrediario?`${moeda(resumoCrediario.vencido)} vencidos`:"Contas a receber",()=>setCrediarioAberto(true)],
             ["wallet","green","Receitas",null,"Registrar outras receitas",()=>setReceitasAberto(true)],
             ["file","purple","Contas a pagar",kpis?.pendentes!=null?moeda(kpis.pendentes):null,"Contas a pagar",()=>setBoletosAberto("todos")],
-            ["box","blue","Gestão de Estoque",`${estoqueErro?"—":baixo??"—"} / ${estoqueErro?"—":validadeAlertas??"—"}`,"Reposição / alertas de validade",()=>{setRelatorioAberto("");setMenuSuperior("Estoque");}],
             ["bell","amber","Contas vencidas",kpis?.vencidos!=null?moeda(kpis.vencidos):null,"Alertas de vencimento",()=>setBoletosAberto("alertas")]
-          ] as [IconName,string,string,string|number|null|undefined,string,()=>void][]).map(([icone,cor,titulo,valor,descricao,acao])=><button type="button" className="ev-kpi-action" key={titulo} onClick={acao}><span className={`ev-kpi-icon ${cor}`}><Icon name={icone}/></span><div><span>{titulo}</span><strong>{valor??"—"}</strong><small>{descricao} →</small></div></button>)}
+          ] as [IconName,string,string,string|number|null|undefined,string,()=>void][]).sort((a,b)=>a[2].localeCompare(b[2],"pt-BR")).map(([icone,cor,titulo,valor,descricao,acao])=><button type="button" className="ev-kpi-action" key={titulo} onClick={acao}><span className={`ev-kpi-icon ${cor}`}><Icon name={icone}/></span><div><span>{titulo}</span><strong>{valor??"—"}</strong><small>{descricao} →</small></div></button>)}
         </div>
+        {relatorioAberto==="movimentacoes"&&<MovimentacoesGerais token={tokenGestao} fechar={()=>setRelatorioAberto("")} onAbrir={tipo=>{
+          setRelatorioAberto("");
+          if(tipo==="Caixa")abrirJanela("caixa");
+          else if(tipo==="Crediário")setCrediarioAberto(true);
+          else if(tipo==="Estoque")setRelatorioAberto("reposicao");
+          else if(tipo==="Bancos"){setBancosCadastro(false);setBancosAberto(true);}
+          else if(tipo==="Financeiro")setBoletosAberto("todos");
+          else setRelatorioAberto("vendas-rapido");
+        }}/>}
         <div className="ev-bottom-grid"><article className="ev-card"><h2><Icon name="layers" size={22}/> Vendas recentes</h2><div className="ev-table"><div className="ev-table-head"><span>Data</span><span>Descrição</span><span>Valor</span></div>{kpis?.recentes.length?kpis.recentes.map(v=><div className="ev-recent-row" key={v.id}><span>{new Date(v.criada_em).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"})}</span><span>Venda nº {v.numero}</span><span>{moeda(v.total)}</span></div>):<div className="ev-empty">{kpis?"Nenhuma venda concluída.":"Aguardando consulta."}</div>}</div></article><article className="ev-card"><h2><Icon name="bell" size={22}/> Avisos e pendências</h2><div className="ev-alert-body ev-alert-real">{pendente&&<Link href="/completar-cadastro">Completar cadastro da empresa →</Link>}<button type="button" onClick={()=>setBoletosAberto("alertas")}>{kpis?.alertas==null?"Consultar alertas de vencimento":`${kpis.alertas} boleto(s) vencidos ou a vencer em até 3 dias`} →</button><button type="button" onClick={()=>abrirJanela("caixa")}>Consultar conferências de caixa →</button>{empresaId&&<RecuperacoesPainel empresaId={empresaId}/>}</div></article></div>
       </>}
     </section>
@@ -725,15 +806,27 @@ export default function Dashboard() {
     {relatorioAberto==="dia"&&<VendasDia fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
     {(relatorioAberto==="vendas"||relatorioAberto==="vendas-rapido")&&<RelatorioVendas rapido={relatorioAberto==="vendas-rapido"} fechar={()=>setRelatorioAberto("")} token={async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;}}/>}
     {relatorioAberto==="acessos"&&<HistoricoAcessos fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
-    {relatorioAberto&&!relatorioAberto.startsWith("gerencial:")&&relatorioAberto!=="dia"&&relatorioAberto!=="vendas"&&relatorioAberto!=="vendas-rapido"&&relatorioAberto!=="acessos"&&relatorioAberto!=="estoque"&&relatorioAberto!=="reposicao"&&relatorioAberto!=="validade"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
+    {relatorioAberto&&relatorioAberto!=="movimentacoes"&&relatorioAberto!=="financeiros"&&!relatorioAberto.startsWith("gerencial:")&&relatorioAberto!=="dia"&&relatorioAberto!=="vendas"&&relatorioAberto!=="vendas-rapido"&&relatorioAberto!=="acessos"&&relatorioAberto!=="estoque"&&relatorioAberto!=="reposicao"&&relatorioAberto!=="validade"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><div style={{display:"flex",gap:8}}><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
         {pagamentosAberto && <FormasPagamentoModal onClose={() => setPagamentosAberto(false)} />}
     {vendasLancamento&&<VendasLancamento modo={vendasLancamento} fechar={()=>setVendasLancamento("")} token={tokenGestao} empresaId={empresaId||""}/>}
-    {bancosAberto&&<Bancos fechar={()=>setBancosAberto(false)} token={tokenGestao}/>}
-    {crediarioAberto&&<Crediario fechar={()=>setCrediarioAberto(false)} token={tokenGestao}/>}
+    {relatorioAberto==="financeiros"&&<div className="ev-product-overlay"><section className="ev-product-window ev-financeiro-menu" role="dialog" aria-modal="true" aria-label="Relatórios financeiros">
+      <div className="ev-product-heading"><h2>Relatórios financeiros</h2><button aria-label="Fechar" onClick={()=>setRelatorioAberto("")}>×</button></div>
+      <div className="ev-financeiro-opcoes">
+        <button onClick={()=>void abrirRelatorio("balancete")}>Balanço e balancete</button>
+        <button onClick={()=>{setRelatorioAberto("");abrirJanela("livro");}}>Livro de Caixa</button>
+        <button onClick={()=>{setRelatorioAberto("");setBancosCadastro(false);setBancosAberto(true);}}>Saldos bancários</button>
+        <button onClick={()=>void abrirRelatorio("gerencial:taxas")}>Taxas de cartões</button>
+      </div>
+    </section></div>}
+    {contasAba==="pagar"&&<Boletos fechar={()=>setContasAba(null)} token={tokenGestao} abas={<AbasContas ativa={contasAba} selecionar={setContasAba}/>}/>}
+    {contasAba==="receber"&&<Crediario fechar={()=>setContasAba(null)} token={tokenGestao} abas={<AbasContas ativa={contasAba} selecionar={setContasAba}/>}/>}
+    {unidadesAbertas&&empresaId&&<UnidadesMedida empresaId={empresaId} fechar={()=>setUnidadesAbertas(false)} token={tokenGestao}/>}
+    {bancosAberto&&<Bancos fechar={()=>setBancosAberto(false)} token={tokenGestao} cadastro={bancosCadastro}/>}
+    {crediarioAberto&&<Crediario fechar={()=>{setCrediarioAberto(false);setClienteCrediario(null);}} token={tokenGestao} cliente={clienteCrediario}/>}
     {receitasAberto&&<Receitas fechar={()=>setReceitasAberto(false)} token={tokenGestao}/>}
     {boletosAberto&&<Boletos fechar={()=>setBoletosAberto("")} token={tokenGestao} alertas={boletosAberto==="alertas"}/>}
     {backupAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!backupOcupado)setBackupAberto(false)}}><section className="ev-backup-compact" role="dialog" aria-modal="true" aria-labelledby="ev-backup-title" style={{width:"min(740px,100%)",maxHeight:"90vh",overflowY:"auto",background:"#fff",borderRadius:16,boxShadow:"0 22px 65px #05143038",color:"#112c54"}}>
-      <header style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"10px 16px",background:"#0b2454",color:"#fff"}}><h2 id="ev-backup-title" style={{margin:0,fontSize:20,fontWeight:600,display:"flex",alignItems:"center",gap:10}}><Icon name="cloud" size={24}/> Backup</h2><button type="button" aria-label="Fechar" disabled={backupOcupado} onClick={()=>setBackupAberto(false)} style={{width:34,height:34,border:"1px solid #ffffff44",borderRadius:8,background:"#ffffff1c",color:"#fff",fontSize:23,cursor:backupOcupado?"not-allowed":"pointer"}}>×</button></header>
+      <header style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"10px 16px",background:"#0b2454",color:"#fff"}}><h2 id="ev-backup-title" style={{margin:0,fontSize:20,fontWeight:600,display:"flex",alignItems:"center",gap:10}}><Icon name="cloud" size={24}/> Backup de cadastros</h2><button type="button" aria-label="Fechar" disabled={backupOcupado} onClick={()=>setBackupAberto(false)} style={{width:34,height:34,border:"1px solid #ffffff44",borderRadius:8,background:"#ffffff1c",color:"#fff",fontSize:23,cursor:backupOcupado?"not-allowed":"pointer"}}>×</button></header>
       <div style={{padding:12,display:"grid",gap:8}}><div><strong style={{fontSize:16}}>Exportação de dados da empresa</strong><p style={{margin:"6px 0 0",fontSize:13,color:"#64748b"}}>Gere uma cópia dos dados disponíveis e guarde o arquivo em um local seguro.</p></div>
       <div style={{border:"1px solid #dbe4ef",borderRadius:10,padding:10,display:"grid",gap:6,background:"#f8fafc"}}><div style={{display:"flex",justifyContent:"space-between",gap:12,fontSize:14}}><span>Formato do arquivo</span><strong>JSON</strong></div><div style={{display:"flex",justifyContent:"space-between",gap:12,fontSize:14}}><span>Tipo de exportação</span><strong>Manual</strong></div><div style={{borderTop:"1px solid #dbe4ef",paddingTop:6}}><div style={{fontSize:12,color:"#64748b"}}>Última exportação nesta sessão · data, horário e tamanho</div><strong style={{display:"block",marginTop:5,fontSize:14}}>{backupUltimo||"Nenhuma exportação realizada"}</strong></div></div>
       <div style={{border:"1px solid #dbe4ef",borderRadius:10,padding:10,display:"grid",gap:6}}><strong>Importar e restaurar backup</strong><input type="file" accept=".json,application/json" disabled={backupOcupado} onChange={e=>{setArquivoBackup(e.target.files?.[0]??null);setPreviaBackup(null);}}/><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button type="button" disabled={!arquivoBackup||backupOcupado} onClick={()=>void importarBackup(false)} style={{padding:10,border:"1px solid #cbd5e1",borderRadius:8,cursor:!arquivoBackup||backupOcupado?"not-allowed":"pointer"}}>Validar arquivo</button><button type="button" disabled={!previaBackup||backupOcupado} onClick={()=>void importarBackup(true)} style={{padding:10,border:0,borderRadius:8,background:"#0b2454",color:"white",cursor:!previaBackup||backupOcupado?"not-allowed":"pointer"}}>Restaurar cadastros</button></div>{previaBackup&&Object.entries(previaBackup).map(([t,v])=><div key={t}>{t}: {v.novos} novos · {v.existentes} existentes</div>)}</div>
@@ -742,7 +835,7 @@ export default function Dashboard() {
       <footer style={{display:"flex",justifyContent:"flex-end",flexWrap:"wrap",gap:10,padding:"8px 12px",background:"#f8fafc",borderTop:"1px solid #dbe4ef"}}><button type="button" disabled={backupOcupado} onClick={()=>setBackupAberto(false)} style={{padding:"8px 12px",border:"1px solid #cbd5e1",borderRadius:8,background:"#fff",color:"#112c54",fontWeight:600,cursor:backupOcupado?"not-allowed":"pointer"}}>Fechar (ESC)</button><button type="button" disabled={backupOcupado} onClick={()=>void exportarBackup()} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",border:0,borderRadius:8,background:"#0b2454",color:"#fff",fontWeight:600,opacity:backupOcupado ? 0.65 : 1,cursor:backupOcupado?"not-allowed":"pointer"}}><Icon name="cloud" size={18}/>{backupOcupado?"Exportando…":"Gerar e baixar exportação"}</button></footer>
     </section></div>}
     {livroAberto && <FinanceiroModal onClose={() => setLivroAberto(false)} />}
-    {financeiroAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setFinanceiroAberto(false)}}><section className="ev-product-window" role="dialog" aria-modal="true" aria-label="Financeiro" style={{width:"min(620px,95vw)",background:"white",borderRadius:14,overflow:"hidden"}}><div className="ev-product-heading"><h2>Financeiro</h2><button onClick={()=>setFinanceiroAberto(false)} aria-label="Fechar">×</button></div><div style={{padding:20,display:"grid",gap:12}}>{[["Contas a pagar","Cadastrar, consultar, baixar e estornar contas","todos"],["Alertas de vencimento","Consultar boletos vencidos e próximos do vencimento","alertas"]].map(([titulo,descricao,tipo])=><button key={tipo} onClick={()=>{setFinanceiroAberto(false);setBoletosAberto(tipo)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>{titulo}</strong><div style={{marginTop:5,fontSize:12}}>{descricao}</div></button>)}<button onClick={()=>{setFinanceiroAberto(false);setBancosAberto(true)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Bancos e movimentações</strong></button><button onClick={()=>abrirJanela("despesas")} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Categorias de despesas</strong></button><button onClick={()=>{setFinanceiroAberto(false);setCrediarioAberto(true)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Crediário — Contas a receber</strong></button></div></section></div>}
+    {financeiroAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setFinanceiroAberto(false)}}><section className="ev-product-window" role="dialog" aria-modal="true" aria-label="Financeiro" style={{width:"min(620px,95vw)",background:"white",borderRadius:14,overflow:"hidden"}}><div className="ev-product-heading"><h2>Financeiro</h2><button onClick={()=>setFinanceiroAberto(false)} aria-label="Fechar">×</button></div><div style={{padding:20,display:"grid",gap:12}}><button onClick={()=>{setFinanceiroAberto(false);setBancosCadastro(false);setBancosAberto(true)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Saldos bancários</strong></button>{[["Contas a pagar","Cadastrar, consultar, baixar e estornar contas","todos"]].map(([titulo,descricao,tipo])=><button key={tipo} onClick={()=>{setFinanceiroAberto(false);setBoletosAberto(tipo)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>{titulo}</strong><div style={{marginTop:5,fontSize:12}}>{descricao}</div></button>)}<button onClick={()=>{setFinanceiroAberto(false);setCrediarioAberto(true)}} style={{textAlign:"left",padding:16,border:"1px solid #dbe4ef",borderRadius:10,background:"#f6f9fe",color:"#112c54",cursor:"pointer"}}><strong>Crediário — Contas a receber</strong></button></div></section></div>}
     {usuariosAberto && <UsuariosModal empresaId={empresaId} onClose={()=>setUsuariosAberto(false)}/>}
     {empresaAberta && <div className="ev-product-overlay ev-empresa-overlay" ><section className="ev-empresa-window" role="dialog" aria-modal="true" aria-label="Cadastro de Informações da Empresa"><CompletarCadastro embutido onClose={()=>setEmpresaAberta(false)}/></section></div>}
     {caixaAberto && <div className="ev-product-overlay ev-caixa-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setCaixaAberto(false)}}>
@@ -755,23 +848,23 @@ export default function Dashboard() {
     {produtosAberto && <div className="ev-product-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !cadastroAberto && !historicoAberto) setProdutosAberto(false); }}>
       <section className="ev-product-modal" role="dialog" aria-modal="true" aria-labelledby="ev-product-title">
         <div className="ev-product-heading"><div><h2 id="ev-product-title"><Icon name="box" size={24}/> Cadastro de Produtos</h2><p>Consulte e gerencie os produtos da sua empresa.</p></div><button type="button" className="ev-product-close" onClick={() => {if (!cadastroAberto && !historicoAberto) setProdutosAberto(false);}} aria-label="Fechar janela de produtos">×</button></div>
-        <div className="ev-product-search"><label htmlFor="ev-product-search-input">Pesquisar produtos</label><input id="ev-product-search-input" autoFocus value={pesquisaProduto} onChange={e => (consultaProdutosSeq.current++,setProdutos([]),setSelecionado(null),setPesquisaProduto(e.target.value))} placeholder="Descrição, código ou código de barras" /></div>
+        <div className="ev-product-search"><label htmlFor="ev-product-search-input">Pesquisar produtos</label><input autoComplete="off" id="ev-product-search-input" autoFocus value={pesquisaProduto} onChange={e => (consultaProdutosSeq.current++,setProdutos([]),setSelecionado(null),setPesquisaProduto(e.target.value))} placeholder="Descrição, código, código de barras ou código do fornecedor" /></div>
         <div className="ev-product-count" role="status" aria-live="polite">
           <span>Total de produtos cadastrados: <strong>{carregandoProdutos ? "Carregando..." : erroProdutos ? "—" : (totalProdutos ?? produtos.length).toLocaleString("pt-BR")}</strong></span>
-          <span>Resultados (até 50): <strong>{carregandoProdutos || erroProdutos ? "—" : produtosEncontrados.toLocaleString("pt-BR")}</strong></span>
+          <span>Resultados: <strong>{carregandoProdutos || erroProdutos ? "—" : produtosEncontrados.toLocaleString("pt-BR")}</strong></span>
         </div>
         <div className="ev-product-table-wrap"><table className="ev-product-table"><thead><tr><th>{tituloOrdenavel("codigo", "Código")}</th><th>{tituloOrdenavel("codigo_barras", "EAN / Cód. Barras")}</th><th>{tituloOrdenavel("descricao", "Descrição do item")}</th><th>{tituloOrdenavel("preco_custo", "Custo")}</th><th>{tituloOrdenavel("preco_venda", "Venda")}</th><th>{tituloOrdenavel("estoque_atual", "Estoque")}</th><th>Ações</th></tr></thead><tbody>
-          {carregandoProdutos ? <tr><td colSpan={7} className="ev-product-empty">Carregando produtos...</td></tr> : erroProdutos ? <tr><td colSpan={7} className="ev-product-empty" role="alert">{erroProdutos}</td></tr> : produtosOrdenados.map(p => <tr key={p.id} className={`ev-product-row ${selecionado?.id === p.id ? "ev-product-selected" : ""}`} onClick={() => setSelecionado(p)} onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; abrirEdicao(p); }} title="Clique para selecionar; dois cliques para editar o produto"><td>{p.codigo}</td><td className="ev-ean-cell">{p.codigo_barras ? <span className="ev-ean-actions"><button type="button" className="ev-ean-link" title="Abrir cadastro do produto" onClick={e=>{e.stopPropagation();abrirEdicao(p)}}>{p.codigo_barras}</button><button type="button" className="ev-ean-copy" title="Copiar código de barras" aria-label={`Copiar EAN ${p.codigo_barras}`} onClick={async e=>{e.stopPropagation();try{await navigator.clipboard.writeText(p.codigo_barras||"");setAviso("Código de barras copiado.")}catch{setAviso("Não foi possível copiar o código de barras.")}}}>Copiar</button></span> : <span className="ev-ean-empty">—</span>}</td><td>{p.descricao}{!p.ativo ? " (Inativo)" : ""}</td><td>{moeda(p.preco_custo)}</td><td>{moeda(p.preco_venda)}</td><td className="ev-stock-cell">{p.estoque_atual}</td><td className="ev-actions-cell"><button type="button" className="ev-history-link" onClick={() => void abrirHistorico(p)}>Histórico</button></td></tr>)}
-          {!carregandoProdutos && !erroProdutos && !produtos.some(p => [p.descricao, String(p.codigo), p.codigo_barras ?? ""].some(v => v.toLowerCase().includes(pesquisaProduto.toLowerCase()))) && <tr><td colSpan={7} className="ev-product-empty"><Icon name="box" size={32}/><strong>{pesquisaProduto.trim()?"Nenhum produto encontrado":"Informe um produto para pesquisar"}</strong><span>Clique em Novo para cadastrar um produto.</span></td></tr>}
+          {carregandoProdutos ? <tr><td colSpan={7} className="ev-product-empty">Carregando produtos...</td></tr> : erroProdutos ? <tr><td colSpan={7} className="ev-product-empty" role="alert">{erroProdutos}</td></tr> : produtosOrdenados.map(p => <tr key={p.id} className={`ev-product-row ${selecionado?.id === p.id ? "ev-product-selected" : ""}`} onClick={() => setSelecionado(p)} onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; abrirEdicao(p); }} title="Clique para selecionar; dois cliques para editar o produto"><td>{p.codigo}</td><td className="ev-ean-cell">{p.codigo_barras ? <span className="ev-ean-actions"><button type="button" className="ev-ean-link" title="Abrir cadastro do produto" onClick={e=>{e.stopPropagation();abrirEdicao(p)}}>{p.codigo_barras}</button><button type="button" className="ev-ean-copy" title="Copiar código de barras" aria-label={`Copiar EAN ${p.codigo_barras}`} onClick={async e=>{e.stopPropagation();try{await navigator.clipboard.writeText(p.codigo_barras||"");setAviso("Código de barras copiado.")}catch{setAviso("Não foi possível copiar o código de barras.")}}}>Copiar</button></span> : <span className="ev-ean-empty">—</span>}</td><td>{p.descricao}{!p.ativo ? " (Inativo)" : ""}{!!p.fornecedores_busca?.length&&<small style={{display:"block",color:"#526881"}}>{p.fornecedores_busca.join(" · ")}</small>}</td><td>{moeda(p.preco_custo)}</td><td>{moeda(p.preco_venda)}</td><td className="ev-stock-cell">{p.estoque_atual}</td><td className="ev-actions-cell"><button type="button" className="ev-history-link" onClick={() => void abrirHistorico(p)}>Histórico</button></td></tr>)}
+          {!carregandoProdutos && !erroProdutos && !produtosOrdenados.length && <tr><td colSpan={7} className="ev-product-empty"><Icon name="box" size={32}/><strong>{pesquisaProduto.trim()?"Nenhum produto encontrado":"Informe um produto para pesquisar"}</strong><span>Clique em Novo para cadastrar um produto.</span></td></tr>}
         </tbody></table></div>
-        <div className="ev-product-actions"><div className="ev-product-actions-left"><button type="button" onClick={abrirNovo} disabled={!empresaId}>+ Novo (F2)</button><button type="button" onClick={() => abrirEdicao()} disabled={!selecionado || apagando}>Editar (F4)</button><button type="button" onClick={() => void apagarProduto()} disabled={!selecionado || apagando}>{apagando ? "Aguarde..." : "Apagar (Del)"}</button><button type="button" disabled title="Disponível após implementar relatórios">Relatório</button></div><button type="button" className="ev-product-dismiss" onClick={() => setProdutosAberto(false)}>Fechar</button></div>
+        <div className="ev-product-actions"><div className="ev-product-actions-left"><button type="button" className="ev-product-novo" onClick={abrirNovo} disabled={!empresaId}>+ Novo (F2)</button><button type="button" className="ev-product-editar" onClick={() => abrirEdicao()} disabled={!selecionado || apagando}>Editar (F4)</button><button type="button" className="ev-saida-dinheiro" onClick={() => void apagarProduto()} disabled={!selecionado || apagando}>{apagando ? "Aguarde..." : "Apagar (Del)"}</button></div><button type="button" className="ev-product-dismiss" onClick={() => setProdutosAberto(false)}>Fechar</button></div>
       </section>
     </div>}
     {(produtosAberto || origemXml) && cadastroAberto && <div data-xml-link-dialog={origemXml?"true":undefined} className="ev-product-overlay ev-form-overlay" style={origemXml?{zIndex:10001}:undefined}>
-      <section className="ev-form-modal" role="dialog" aria-modal="true" aria-labelledby="ev-form-title">
+      <section className={abaProduto === "grade" ? "ev-form-modal ev-grade-modal" : "ev-form-modal"} role="dialog" aria-modal="true" aria-labelledby="ev-form-title">
         <div className="ev-product-heading"><div><h2 id="ev-form-title"><Icon name="box" size={23}/> {editandoId ? "Editar Produto" : "Novo Produto"}</h2><p>{editandoId ? "Altere os dados comerciais do produto." : "Preencha os dados do produto para cadastrar na empresa."}</p></div><button type="button" className="ev-product-close" onClick={() => {origemXml?.onCancel();setCadastroAberto(false);setOrigemXml(null);}} aria-label="Cancelar cadastro">×</button></div>
-        <div className="ev-product-form-tabs"><button type="button" className={abaProduto === "dados" ? "active" : ""} onClick={() => setAbaProduto("dados")}>Dados básicos</button><button type="button" className={abaProduto === "grade" ? "active" : ""} onClick={() => setAbaProduto("grade")}>Grade flexível</button><button type="button" className={abaProduto === "fornecedores" ? "active" : ""} onClick={() => setAbaProduto("fornecedores")}>Fornecedores</button></div>
-        {abaProduto === "fornecedores" ? <div className="ev-form-content">{editandoId ? <ProdutoFornecedores empresaId={empresaId} produtoId={editandoId} /> : <div className="ev-grade-notice">{origemXml ? <>Fornecedor da NF-e vinculado ao salvar. Código: <strong>{origemXml.codigo}</strong></> : <>Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois abra a edição para vincular os fornecedores.</>}</div>}</div> : abaProduto === "grade" ? <div className="ev-form-content">{editandoId ? <GradeProduto empresaId={empresaId} produtoId={editandoId} precoPadrao={Number(formProduto.preco_venda) || 0}/> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois selecione-o, pressione F4 e abra a aba Grade flexível para adicionar as variações.</div>}</div> : <form onSubmit={salvarProduto} className="ev-form-content" id="ev-new-product-form" onKeyDownCapture={e => { if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); if (e.target instanceof HTMLInputElement && e.target.name === "codigo_barras") e.currentTarget.querySelector<HTMLInputElement>('input[name="descricao"]')?.focus(); }}>
+        <div className="ev-product-form-tabs"><button type="button" className={abaProduto === "dados" ? "active" : ""} onClick={() => setAbaProduto("dados")}>Dados básicos</button><button type="button" className={abaProduto === "grade" ? "active" : ""} onClick={() => setAbaProduto("grade")}>Grade Flexível</button><button type="button" className={abaProduto === "fornecedores" ? "active" : ""} onClick={() => setAbaProduto("fornecedores")}>Fornecedores</button></div>
+        {abaProduto === "fornecedores" ? <div className="ev-form-content">{editandoId ? <ProdutoFornecedores empresaId={empresaId} produtoId={editandoId} /> : <div className="ev-grade-notice">{origemXml ? <>Fornecedor da NF-e vinculado ao salvar. Código: <strong>{origemXml.codigo}</strong></> : <>Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois abra a edição para vincular os fornecedores.</>}</div>}</div> : abaProduto === "grade" ? <div className="ev-form-content">{editandoId ? <GradeProduto key={editandoId} empresaId={empresaId} produtoId={editandoId} codigoProduto={produtos.find(p => p.id === editandoId)?.codigo_barras ?? null} onCodigoProduto={atualizarCodigoDaGrade} /> : <div className="ev-grade-notice">Salve primeiro o produto em <strong>Dados básicos</strong> (F12). Depois selecione-o, pressione F4 e abra a aba Grade flexível para adicionar as variações.</div>}</div> : <form onSubmit={salvarProduto} className="ev-form-content" id="ev-new-product-form" onKeyDownCapture={e => { if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); if (e.target instanceof HTMLInputElement && e.target.name === "codigo_barras") e.currentTarget.querySelector<HTMLInputElement>('input[name="descricao"]')?.focus(); }}>
           <div className="ev-form-grid">
             <label className="ev-wide">Descrição do produto *<input required maxLength={200} name="descricao" value={formProduto.descricao} onChange={e => setFormProduto(f => ({...f, descricao:e.target.value}))} autoFocus /></label>
             <label>Código de barras (EAN/GTIN)<input maxLength={40} name="codigo_barras" value={formProduto.codigo_barras} onChange={e => setFormProduto(f => ({...f, codigo_barras:e.target.value}))} /></label>
@@ -784,7 +877,7 @@ export default function Dashboard() {
           </div>
           {formErro && <div className="ev-error" role="alert">{formErro}</div>}
         </form>}
-        <div className="ev-product-actions"><span className="ev-form-hint">* Campo obrigatório · Código interno gerado automaticamente</span><div className="ev-product-actions-left"><button type="button" onClick={() => {origemXml?.onCancel();setCadastroAberto(false);setOrigemXml(null);}} disabled={salvandoProduto}>Cancelar</button>{abaProduto === "dados" && <button type="submit" form="ev-new-product-form" id="ev-save-product-submit" className="ev-save-product" disabled={salvandoProduto}>{salvandoProduto ? "Salvando..." : "Salvar (F12)"}</button>}</div></div>
+        <div className="ev-product-actions"><span className="ev-form-hint">{abaProduto === "grade" ? "Custo e preço de venda definidos no produto principal" : "* Campo obrigatório · Código interno gerado automaticamente"}</span><div className="ev-product-actions-left"><button type="button" onClick={() => {origemXml?.onCancel();setCadastroAberto(false);setOrigemXml(null);}} disabled={salvandoProduto}>Cancelar</button>{abaProduto === "fornecedores" && editandoId&&<button type="submit" form="ev-fornecedor-produto-form" className="ev-save-product">Salvar</button>}{abaProduto === "grade" && editandoId && <button type="submit" form="ev-grade-form" className="ev-save-product">Salvar grade</button>}{abaProduto === "dados" && <button type="submit" form="ev-new-product-form" id="ev-save-product-submit" className="ev-save-product" disabled={salvandoProduto}>{salvandoProduto ? "Salvando..." : "Salvar (F12)"}</button>}</div></div>
       </section>
     </div>}
     {produtosAberto && historicoAberto && selecionado && <div className="ev-product-overlay ev-form-overlay">
@@ -800,10 +893,16 @@ export default function Dashboard() {
         <div className="ev-product-actions"><span className="ev-form-hint">O estoque é atualizado automaticamente após cada movimentação.</span><button type="button" onClick={() => setHistoricoAberto(false)}>Fechar</button></div>
       </section>
     </div>}
-    {clientesAberto && <ClientesModal empresaId={empresaId} onClose={()=>setClientesAberto(false)} onCrediario={()=>{setClientesAberto(false);setCrediarioAberto(true);}} />}
+    {clientesAberto && <ClientesModal empresaId={empresaId} onClose={()=>setClientesAberto(false)} onCrediario={cliente=>{setClienteCrediario(cliente);setCrediarioAberto(true);}} />}
     {fornecedoresAberto && <FornecedoresModal empresaId={empresaId} onClose={() => setFornecedoresAberto(false)} />}
     {despesasAberto && <DespesasModal empresaId={empresaId} onClose={() => setDespesasAberto(false)} />}
-    {menuNotasAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setMenuNotasAberto(false)}}><section className="ev-notas-menu" role="dialog" aria-modal="true" aria-label="Notas fiscais"><div className="ev-notas-menu-head"><strong>Notas Fiscais</strong><button type="button" onClick={()=>setMenuNotasAberto(false)} aria-label="Fechar">×</button></div><p>Escolha o que deseja fazer.</p><button type="button" onClick={()=>{abrirJanela("xml")}}>Importar XML de entrada</button><button type="button" onClick={()=>{abrirJanela("entradas")}}>Consultar notas de entrada</button></section></div>}
+    {menuNotasAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setMenuNotasAberto(false)}}><section className="ev-caixa-modal ev-caixa-modal-compacto" role="dialog" aria-modal="true" aria-labelledby="ev-notas-menu-titulo">
+      <CabecalhoModalCaixa id="ev-notas-menu-titulo" titulo="Notas Fiscais" fechar={()=>setMenuNotasAberto(false)} focarAcao/>
+      <div className="ev-financeiro-opcoes">
+        <button type="button" onClick={()=>abrirJanela("xml")}>Importar XML de entrada</button>
+        <button type="button" onClick={()=>abrirJanela("entradas")}>Consultar notas de entrada</button>
+      </div>
+    </section></div>}
     {notasEntradaAbertas && <NotasEntradaModal empresaId={empresaId} onClose={()=>setNotasEntradaAbertas(false)} />}
     {importacaoXmlAberta && <ImportarXmlModal onCadastrar={(dados,onSaved,onCancel)=>{setOrigemXml({fornecedorId:dados.fornecedorId,codigo:dados.codigo,onSaved,onCancel});setEditandoId(null);setAbaProduto("dados");setVencimento("");setFormErro("");setFormProduto({...formInicial,descricao:dados.descricao,codigo_barras:dados.ean,unidade:dados.unidade,preco_custo:dados.custo,preco_custo_st:dados.custoSt});setCadastroAberto(true);}} onClose={() => setImportacaoXmlAberta(false)} />}
     <style jsx global>{`
@@ -828,9 +927,9 @@ export default function Dashboard() {
       .ev-toolbar-hotkey{font-size:10px;color:#3865a1;background:#edf4ff;border-radius:5px;padding:2px 6px;line-height:1.2}.ev-toolbar-scroll button:hover .ev-toolbar-hotkey{background:#dcecff}
       .ev-caixa-overlay{z-index:1005}.ev-caixa-window{width:min(1020px,100%);height:min(790px,calc(100dvh - 36px));display:flex;flex-direction:column;background:#fff;border-radius:15px;overflow:hidden;box-shadow:0 30px 80px #06152c66}.ev-caixa-heading{flex-shrink:0;background:#fff}.ev-caixa-window-body{flex:1;min-height:0;overflow-y:auto;background:#f7f9fd}.ev-caixa-footer{flex-shrink:0;background:white}.ev-caixa-window button{cursor:pointer}.ev-caixa-window button:disabled{cursor:not-allowed}@media(max-width:650px){.ev-caixa-window{height:calc(100dvh - 16px)}.ev-caixa-heading h2{font-size:17px}}
       .ev-tabs{overflow:visible!important;position:relative;z-index:1100}.ev-cadastros-anchor{position:relative;flex:0 0 auto}.ev-cadastros-menu{position:absolute;top:100%;left:0;z-index:1200;width:min(390px,calc(100vw - 20px));background:#fff;border:1px solid #cbd8e8;border-radius:0 0 12px 12px;box-shadow:0 18px 45px #071c3c36;padding:7px;display:flex;flex-direction:column}.ev-tabs .ev-cadastros-menu button{border:0!important;background:#fff!important;color:#1c3658!important;display:flex;align-items:center;gap:12px;width:100%;text-align:left;white-space:normal;padding:12px 11px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer}.ev-tabs .ev-cadastros-menu button:hover,.ev-tabs .ev-cadastros-menu button:focus-visible{background:#eaf2ff!important;color:#0b2454!important}.ev-cadastros-icone{width:24px;color:#1d518f;font-size:19px;text-align:center;flex-shrink:0}.ev-cadastros-menu small{font-size:10px;color:#8291a5;margin-left:auto;white-space:nowrap}@media(max-width:580px){.ev-cadastros-menu small{display:none}}
-      .ev-notas-menu{width:min(440px,100%);background:#fff;padding:24px;border-radius:14px;display:flex;flex-direction:column;gap:12px;box-shadow:0 20px 60px #06152c66}.ev-notas-menu-head{display:flex;justify-content:space-between;align-items:center;font-size:20px}.ev-notas-menu-head button{background:#eef3fa;border:0;border-radius:7px;font-size:24px;cursor:pointer;padding:3px 12px}.ev-notas-menu p{color:#64748b;font-size:13px;margin:0 0 6px}.ev-notas-menu>button{background:#0b2454;border:0;border-radius:9px;padding:15px;color:white;font-weight:700;cursor:pointer;text-align:left}
        .ev-product-count{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:0 22px 10px;padding:9px 13px;border:1px solid #dce5f0;border-radius:9px;background:#f6f9fe;color:#344761;font-size:12px;font-weight:600}.ev-product-count strong{color:#0b2454;font-size:14px;font-variant-numeric:tabular-nums}
       .ev-product-form-tabs{display:flex;gap:8px;padding:12px 22px 0;border-bottom:1px solid #e0e7f0}.ev-product-form-tabs button{border:0;background:transparent;padding:10px 14px;border-bottom:3px solid transparent;color:#344761;cursor:pointer;font-weight:700}.ev-product-form-tabs button.active{border-color:#1765d5;color:#0b2454}.ev-grade-notice{background:#eff5fd;border-radius:8px;padding:18px;line-height:1.7;font-size:13px;color:#344761}
+      .ev-grade-modal{width:min(960px,100%)}.ev-grade-modal .ev-product-form-tabs{flex-wrap:wrap}
       .ev-product-table th:nth-child(5){text-align:right}.ev-product-table th:nth-child(6){text-align:center!important}.ev-product-table-wrap>.ev-product-table thead th:last-child{text-align:center!important}.ev-product-table-wrap>.ev-product-table tbody td:last-child{text-align:center!important}.ev-stock-cell{text-align:right!important;white-space:nowrap}.ev-actions-cell{text-align:center!important;white-space:nowrap}.ev-actions-cell .ev-history-link{margin-left:0}.ev-product-selected{background:#e6f1ff!important;outline:1px solid #b5d3fc}.ev-product-row{cursor:pointer}.ev-history-readonly{font-size:12px;color:#60728a;background:#f3f7fd;padding:12px;border-radius:8px}.ev-history-link{margin-left:12px;padding:5px 8px;border:1px solid #bcd0ed;border-radius:6px;background:#eef5ff;color:#164d98;cursor:pointer;font-size:11px}.ev-active-label span{display:flex;align-items:center;gap:8px;font-size:14px}.ev-active-label input{width:auto!important}.ev-history-modal{width:min(850px,100%)}.ev-history-body{padding:18px;overflow:auto;display:flex;flex-direction:column;gap:14px}.ev-history-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:12px}.ev-history-tabs{flex-wrap:wrap}.ev-history-list td:nth-child(2),.ev-history-list th:nth-child(2){text-align:center}.ev-history-list td:last-child{white-space:nowrap;text-align:center}.ev-history-list td:nth-child(3){overflow-wrap:anywhere}.ev-history-list th{white-space:nowrap}.ev-history-summary>div{background:#f0f5fc;padding:15px;border-radius:10px;display:flex;flex-direction:column;gap:7px}.ev-history-summary small{color:#64748b}.ev-history-summary strong{font-size:23px}.ev-history-tabs{display:flex;gap:10px}.ev-history-tabs button{border:1px solid #cdd8e7;background:white;padding:10px 20px;border-radius:8px;cursor:pointer}.ev-history-tabs button.active{background:#0b2454;color:white}.ev-history-list{max-height:220px;overflow:auto;border:1px solid #dce5f0;border-radius:8px}.ev-history-list .ev-product-table td{padding:10px}.ev-movement-form{border-top:1px solid #dce5f0;padding-top:14px;display:flex;flex-direction:column;gap:13px}.ev-movement-form>button{align-self:flex-end;border:0;border-radius:8px;padding:11px 16px;cursor:pointer}.ev-product-overlay.ev-form-overlay{z-index:1010}.ev-form-modal{width:min(760px,100%);max-height:calc(100dvh - 35px);background:white;border-radius:15px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px #06152c66}.ev-form-content{overflow:auto;padding:22px}.ev-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:17px}.ev-form-grid label{font-size:12px;font-weight:700;color:#344761;display:flex;flex-direction:column;gap:7px}.ev-form-grid input,.ev-form-grid select{width:100%;border:1px solid #cbd8e8;border-radius:8px;padding:11px 12px;font-size:14px;color:#10234b;background:white}.ev-form-grid input:focus,.ev-form-grid select:focus{outline:2px solid #a3c9fa}.ev-form-modal{font-family:Arial,Helvetica,sans-serif;color:#111827}.ev-form-grid label{color:#111827;font-size:13px;font-weight:800}.ev-form-grid input,.ev-form-grid select{min-height:42px;font-size:14px;font-weight:600;color:#111827;border-color:#aabfdc}.ev-form-grid input:focus,.ev-form-grid select:focus{outline:2px solid #1765d5;outline-offset:1px}.ev-form-modal .ev-product-heading h2{color:#0b2454;font-weight:800}.ev-wide{grid-column:1/-1}.ev-save-product{background:#0b2454!important;color:white!important}.ev-form-hint{font-size:11px;color:#64748b}.ev-product-row td{padding:11px 12px;border-bottom:1px solid #e7edf5}.ev-product-row td:nth-child(n+4){text-align:right}@media(max-width:580px){.ev-form-grid{grid-template-columns:1fr}.ev-form-modal{max-height:calc(100dvh - 16px)}.ev-form-content{padding:14px}.ev-form-hint{display:none}}
       .ev-product-overlay{position:fixed;inset:0;z-index:1000;background:#07162f9c;display:flex;align-items:center;justify-content:center;padding:20px}.ev-product-modal{width:min(940px,100%);height:min(690px,calc(100dvh - 40px));background:#fff;border-radius:15px;box-shadow:0 30px 80px #06152c66;display:flex;flex-direction:column;overflow:hidden}.ev-product-heading{padding:19px 22px;border-bottom:1px solid #dce5f0;display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ev-product-heading h2{font-size:21px;display:flex;align-items:center;gap:10px;margin:0}.ev-product-heading p{font-size:13px;color:#64748b;margin:7px 0 0}.ev-product-close{border:0;background:#edf3fa;color:#18365f;border-radius:8px;width:34px;height:34px;font-size:24px;cursor:pointer}.ev-product-search{padding:18px 22px;display:flex;flex-direction:column;gap:7px}.ev-product-search label{font-size:12px;font-weight:700}.ev-product-search input{width:100%;border:1px solid #cbd8e8;border-radius:9px;padding:12px 14px;font-size:14px;outline:none}.ev-product-search input:focus{border-color:#1674e5;box-shadow:0 0 0 3px #1674e51f}.ev-product-table-wrap{margin:0 22px;flex:1;min-height:0;overflow:auto;border:1px solid #dce5f0;border-radius:9px}.ev-product-table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}.ev-product-table-wrap>.ev-product-table{table-layout:fixed}.ev-product-table-wrap>.ev-product-table{min-width:980px}.ev-product-table-wrap>.ev-product-table th:nth-child(1){width:8%}.ev-product-table-wrap>.ev-product-table th:nth-child(2){width:20%}.ev-product-table-wrap>.ev-product-table th:nth-child(3){width:27%}.ev-product-table-wrap>.ev-product-table th:nth-child(4){width:12%}.ev-product-table-wrap>.ev-product-table th:nth-child(5){width:12%}.ev-product-table-wrap>.ev-product-table th:nth-child(6){width:9%}.ev-product-table-wrap>.ev-product-table th:nth-child(7){width:12%}.ev-product-table-wrap>.ev-product-table th:nth-child(n+4){text-align:right}.ev-product-table-wrap>.ev-product-table th:nth-child(7){text-align:center!important}.ev-product-table-wrap>.ev-product-table td:nth-child(n+4){text-align:right}.ev-product-table-wrap>.ev-product-table td:nth-child(7){text-align:center!important}.ev-ean-cell{text-align:left!important}.ev-ean-actions{display:flex;align-items:center;gap:5px;min-width:0}.ev-ean-link,.ev-ean-copy,.ev-ean-sort{border:0;background:transparent;cursor:pointer;font:inherit}.ev-ean-link{color:#1357a5;text-decoration:underline;text-underline-offset:2px;padding:3px 0;white-space:nowrap}.ev-ean-copy{border:1px solid #cbd8e8;border-radius:5px;padding:3px 5px;color:#234b7d;font-size:10px;flex-shrink:0}.ev-ean-sort{color:inherit;font-weight:700;padding:0;text-align:left;white-space:nowrap}.ev-ean-sort span{color:#2867b5}.ev-product-table-wrap .ev-ean-sort{display:inline-flex;align-items:center;justify-content:inherit;gap:5px;width:100%;white-space:normal;text-align:inherit}.ev-product-table-wrap .ev-ean-sort:hover{color:#1765d5}.ev-product-table-wrap .ev-ean-sort:focus-visible{outline:2px solid #1765d5;outline-offset:3px;border-radius:3px}.ev-ean-empty{color:#8492a5}.ev-product-table th{background:#f1f5fb;padding:12px;color:#263b5b;white-space:nowrap;border-bottom:1px solid #dce5f0}.ev-product-table th:nth-child(n+3){text-align:right}.ev-product-empty{text-align:center;padding:70px 16px!important;color:#71819a}.ev-product-empty svg{display:block;margin:0 auto 12px}.ev-product-empty strong,.ev-product-empty span{display:block}.ev-product-empty strong{color:#344761;margin-bottom:7px}.ev-product-empty span{font-size:12px;line-height:1.5}.ev-product-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 22px;border-top:1px solid #dce5f0}.ev-product-actions-left{display:flex;flex-wrap:wrap;gap:9px}.ev-product-actions button{border:1px solid #cdd8e7;background:#fff;color:#15325a;border-radius:8px;padding:10px 15px;font-weight:700;cursor:pointer}.ev-product-actions button:disabled{opacity:.42;cursor:not-allowed}.ev-product-actions .ev-product-dismiss{background:#0b2454;color:white;border-color:#0b2454}@media(max-width:650px){.ev-product-overlay{padding:8px}.ev-product-modal{height:calc(100dvh - 16px)}.ev-product-heading,.ev-product-search,.ev-product-actions{padding:14px}.ev-product-table-wrap{margin:0 14px}.ev-product-actions{align-items:stretch}.ev-product-actions-left{gap:5px}.ev-product-actions button{padding:9px}.ev-product-table{min-width:560px}}*{box-sizing:border-box}html,body{margin:0}body{font-family:Arial,Helvetica,sans-serif;color:#10234b;background:#f5f7fb}.ev-dashboard{min-height:100vh}.ev-header{background:linear-gradient(100deg,#061632,#102b61);color:#fff}.ev-header-inner{min-height:73px;max-width:1600px;margin:auto;display:flex;align-items:center;gap:26px;padding:12px 25px}.ev-brand{display:flex;align-items:center;gap:9px;white-space:nowrap}.ev-brand strong{font-size:24px;letter-spacing:2px}.ev-brand strong span{color:#22b9ff}.ev-brand i{height:27px;width:1px;background:#ffffff55;margin:0 12px}.ev-brand-sub{font-size:16px}.ev-company{display:flex;align-items:center;gap:9px;border:1px solid #ffffff45;background:#ffffff14;border-radius:9px;padding:10px 14px;margin-left:auto;max-width:260px;min-width:140px}.ev-company span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ev-user{display:flex;align-items:center;gap:8px;max-width:205px}.ev-user span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.ev-user small{display:block;color:#bdcbe5;font-size:11px;margin-top:3px}.ev-top-exit{display:flex;align-items:center;gap:7px;background:transparent;border:1px solid #ffffff55;border-radius:8px;padding:10px 13px;color:#fff;cursor:pointer}.ev-top-exit:disabled{opacity:.6}.ev-tabs{display:flex;align-items:center;gap:5px;padding:0 max(20px,calc((100vw - 1600px)/2));background:#fff;border-bottom:1px solid #dce3ed;overflow-x:auto}.ev-tabs button{white-space:nowrap;background:transparent;border:0;border-bottom:3px solid transparent;padding:13px 15px 11px;color:#243653;font-weight:600;cursor:pointer}.ev-tabs button.active{border-color:#1765d5;color:#0b2454}.ev-toolbar{background:#fff;box-shadow:0 4px 13px #0b245410}.ev-toolbar-scroll{display:flex;max-width:1600px;margin:auto;overflow-x:auto;padding:9px 14px 13px}.ev-toolbar-scroll button{display:flex;flex:1 0 110px;min-width:110px;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:0;border-right:1px solid #d9e1ed;background:#fff;color:#25364e;padding:12px 7px;cursor:pointer;font-size:13px;font-weight:700;min-height:86px}.ev-toolbar-scroll button:hover{background:#edf5ff;color:#0758c2}.ev-toolbar-scroll button:last-child{border-right:0}.ev-content{max-width:1600px;margin:0 auto;padding:38px 30px 65px}.ev-intro h1{font-size:27px;display:flex;align-items:center;gap:11px;margin:0 0 8px}.ev-intro p{color:#64748b;margin:0 0 27px;line-height:1.5}.ev-info,.ev-pending,.ev-error{padding:14px 17px;border-radius:10px;margin-bottom:20px}.ev-info{background:#eaf3ff;border:1px solid #bad8ff;display:flex;justify-content:space-between;gap:12px}.ev-info button{background:none;border:0;font-size:22px;cursor:pointer}.ev-pending{background:#fff7e7;border:1px solid #f2d79a}.ev-pending a,.ev-alert-body a{color:#0758c2;font-weight:bold}.ev-error{background:#fff0ee;color:#9c2f21}.ev-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:17px}.ev-kpis article{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid #dbe4f1;border-radius:13px;padding:19px 16px;min-height:132px}.ev-kpis article>div{display:flex;flex-direction:column;gap:5px;min-width:0}.ev-kpis article div>span{font-size:14px;font-weight:bold}.ev-kpis strong{font-size:28px}.ev-kpis small{font-size:11px;color:#7c8ba2}.ev-kpi-icon{height:56px;width:56px;border-radius:50%;display:grid;place-items:center;flex-shrink:0}.ev-kpi-icon.blue{background:#e6f1ff;color:#1465c5}.ev-kpi-icon.green{background:#e6f8ec;color:#168046}.ev-kpi-icon.amber{background:#fff4de;color:#c47a00}.ev-kpi-icon.purple{background:#f0eaff;color:#6842bb}.ev-bottom-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:20px;margin-top:24px}.ev-card{background:#fff;border:1px solid #dbe4f1;border-radius:13px;padding:20px;min-height:255px}.ev-card h2{font-size:19px;display:flex;align-items:center;gap:10px;margin:0 0 20px}.ev-table{border:1px solid #d9e2ee;border-radius:9px;overflow:hidden}.ev-table-head{background:#f0f4fa;display:grid;grid-template-columns:1fr 3fr 1fr;gap:10px;padding:13px;font-size:13px;font-weight:bold}.ev-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#73829b;min-height:138px;padding:18px}.ev-empty p{font-size:13px;max-width:460px;line-height:1.5}.ev-alert-body{border-top:1px solid #e0e7f0;padding-top:22px;color:#60728a;line-height:1.6;font-size:14px}.ev-alert-body a{display:inline-block;margin-top:10px}@media(max-width:1100px){.ev-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.ev-brand-sub{display:none}.ev-brand i{display:none}.ev-header-inner{gap:14px}}@media(max-width:700px){.ev-header-inner{flex-wrap:wrap;padding:12px 15px}.ev-brand{width:100%}.ev-company{margin-left:0;flex:1}.ev-user{display:none}.ev-tabs{padding:0 8px}.ev-content{padding:25px 15px}.ev-bottom-grid{grid-template-columns:1fr}.ev-kpis{grid-template-columns:1fr}.ev-toolbar-scroll button{flex-basis:95px;min-width:95px}.ev-intro h1{font-size:23px}}
 
@@ -857,3 +956,10 @@ export default function Dashboard() {
   </main>;
 }
 
+
+function AbasContas({ativa,selecionar}:{ativa:"pagar"|"receber";selecionar:(aba:"pagar"|"receber")=>void}){
+  return <nav className="ev-contas-abas" aria-label="Contas a pagar e a receber">
+    <button type="button" aria-pressed={ativa==="pagar"} onClick={()=>selecionar("pagar")}>A pagar</button>
+    <button type="button" aria-pressed={ativa==="receber"} onClick={()=>selecionar("receber")}>A receber</button>
+  </nav>;
+}

@@ -1,0 +1,75 @@
+import {NextRequest,NextResponse,connection} from 'next/server';
+import {createClient} from '@supabase/supabase-js';
+import {company} from '@/lib/funcionarios-server';
+import {validarSessaoFuncionario} from '@/lib/sessao-funcionario';
+
+type Evento={id:string;tipo:string;titulo:string;descricao:string;data:string;valor?:number;funcionario?:string|null;turno?:string|null};
+
+export async function GET(req:NextRequest){
+ await connection();
+ const reply=(dados:unknown,status=200)=>NextResponse.json(dados,{status,headers:{'Cache-Control':'no-store'}});
+ try{
+  const c=await company(req);if(!c)return reply({error:'Sessão expirada.'},401);
+  const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
+  if(f?.papel!=='administrador')return reply({error:'Acesso restrito à administração.'},403);
+  const {admin}=c, empresa=f.empresaId, params=req.nextUrl.searchParams;
+  const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if(!url||!key)throw Error('Configuração ausente');
+  const usuario=createClient(url,key,{global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
+  const hoje=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
+  const de=params.get('de')||new Date(Date.parse(hoje)-30*86400000).toISOString().slice(0,10);
+  const ate=params.get('ate')||hoje;
+  const valido=(d:string)=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+  if(!valido(de)||!valido(ate)||de>ate)return reply({error:'Período inválido.'},400);
+  const fimData=new Date(Date.parse(ate)+86400000).toISOString().slice(0,10);
+  const inicio=new Date(de+'T00:00:00-03:00').toISOString(), fim=new Date(fimData+'T00:00:00-03:00').toISOString();
+  const limite=100;
+  const [vendas,cancelamentos,aberturas,fechamentos,anulacoes,caixa,recebimentos,contas,estoque,ajustes,bancos,movimentosBanco]=await Promise.all([
+   admin.from('vendas').select('id,numero,total,caixa_turno_id,criada_em').eq('empresa_id',empresa).in('situacao',['concluida','cancelada']).gte('criada_em',inicio).lt('criada_em',fim).order('criada_em',{ascending:false}).order('id').limit(limite),
+   admin.from('venda_cancelamentos').select('id,venda_id,valor_original,motivo,criado_em').eq('empresa_id',empresa).gte('criado_em',inicio).lt('criado_em',fim).order('criado_em',{ascending:false}).order('id').limit(limite),
+   admin.from('caixa_turnos').select('id,numero,saldo_inicial,funcionario_id,aberto_em').eq('empresa_id',empresa).gte('aberto_em',inicio).lt('aberto_em',fim).order('aberto_em',{ascending:false}).order('id').limit(limite),
+   admin.from('caixa_turnos').select('id,numero,funcionario_id,fechado_em').eq('empresa_id',empresa).eq('situacao','fechado').gte('fechado_em',inicio).lt('fechado_em',fim).order('fechado_em',{ascending:false}).order('id').limit(limite),
+   admin.from('evolux_caixa_aberturas_canceladas').select('turno_id,funcionario_id,motivo,criado_em').eq('empresa_id',empresa).gte('criado_em',inicio).lt('criado_em',fim).order('criado_em',{ascending:false}).order('turno_id').limit(limite),
+   admin.from('caixa_movimentacoes').select('id,caixa_turno_id,tipo,valor,criado_em').eq('empresa_id',empresa).gte('criado_em',inicio).lt('criado_em',fim).order('criado_em',{ascending:false}).order('id').limit(limite),
+   admin.from('evolux_crediario_recebimentos').select('id,funcionario_id,valor,forma,criado_em,evolux_crediario!inner(empresa_id,clientes(nome))').eq('evolux_crediario.empresa_id',empresa).gte('criado_em',inicio).lt('criado_em',fim).order('criado_em',{ascending:false}).order('id').limit(limite),
+   admin.from('evolux_contas_pagar').select('id,descricao,valor_pago,pago_em,banco_id').eq('empresa_id',empresa).eq('situacao','pago').gte('pago_em',de).lt('pago_em',fimData).order('pago_em',{ascending:false}).order('id').limit(limite),
+   admin.from('evolux_grade_ajustes_estoque').select('id,produto_id,codigo_barras,estoque_anterior,estoque_novo,criado_em').eq('empresa_id',empresa).gte('criado_em',inicio).lt('criado_em',fim).order('criado_em',{ascending:false}).order('id').limit(limite),
+   admin.from('produto_ajustes_estoque').select('id,produto_id,created_at').eq('empresa_id',empresa).gte('created_at',inicio).lt('created_at',fim).order('created_at',{ascending:false}).order('id').limit(limite),
+   admin.from('evolux_bancos').select('id,nome,conta').eq('empresa_id',empresa),
+   admin.from('evolux_banco_movimentos').select('id,banco_id,operador_id,data,descricao,valor').eq('empresa_id',empresa).is('boleto_id',null).gte('data',de).lte('data',ate).order('data',{ascending:false}).order('criado_em',{ascending:false}).order('id').limit(limite),
+  ]);
+  const pendencias=[['Vendas',vendas],['Cancelamentos',cancelamentos],['Aberturas',aberturas],['Fechamentos',fechamentos],['Aberturas canceladas',anulacoes],['Movimentações do caixa',caixa],['Recebimentos de crediário',recebimentos],['Contas pagas',contas],['Ajustes de estoque da grade',estoque],['Ajustes de produtos',ajustes],['Contas bancárias',bancos],['Movimentações bancárias',movimentosBanco]]
+   .filter(([,resultado])=>typeof resultado!=='string'&&resultado.error).map(([nome])=>String(nome));
+  const turnosIds=[...new Set([...(caixa.data||[]).map(x=>x.caixa_turno_id),...(vendas.data||[]).map(x=>x.caixa_turno_id),...(anulacoes.data||[]).map(x=>x.turno_id)].filter(Boolean))];
+  const vendasIds=[...new Set((cancelamentos.data||[]).map(x=>x.venda_id).filter(Boolean))];
+  const produtosIds=[...new Set([...(estoque.data||[]),...(ajustes.data||[])].map(x=>x.produto_id))];
+  const [turnos,nomesVendas,produtos]=await Promise.all([
+   turnosIds.length?admin.from('caixa_turnos').select('id,numero,funcionario_id').eq('empresa_id',empresa).in('id',turnosIds):{data:[]},
+   vendasIds.length?admin.from('vendas').select('id,numero,caixa_turno_id').eq('empresa_id',empresa).in('id',vendasIds):{data:[]},
+   produtosIds.length?usuario.from('produtos').select('id,descricao').eq('empresa_id',empresa).in('id',produtosIds):{data:[]},
+  ]);
+  const turnoPorId=new Map((turnos.data||[]).map(t=>[t.id,t]));
+  const vendaPorId=new Map([...(vendas.data||[]),...(nomesVendas.data||[])].map(v=>[v.id,v]));
+  const produtoPorId=new Map((produtos.data||[]).map(p=>[p.id,p.descricao]));
+  const anulados=new Set((anulacoes.data||[]).map(a=>a.turno_id));
+  const rs=recebimentos.data as unknown as {id:string;funcionario_id:string;valor:number;forma:string;criado_em:string;evolux_crediario?:{clientes?:{nome:string}}}[]|null;
+  const bancoPorId=new Map((bancos.data||[]).map(b=>[b.id,[b.nome,b.conta].filter(Boolean).join(' · ')]));
+  const eventos:Evento[]=[
+   ...(vendas.data||[]).map(v=>({id:'venda-'+v.id,tipo:'Vendas',titulo:'Venda registrada',descricao:'Recibo nº '+v.numero,data:v.criada_em,valor:Number(v.total),turno:v.caixa_turno_id})),
+   ...(cancelamentos.data||[]).map(v=>({id:'cancelamento-'+v.id,tipo:'Vendas',titulo:'Venda cancelada',descricao:[vendaPorId.get(v.venda_id)?.numero?'Recibo nº '+vendaPorId.get(v.venda_id)?.numero:'Venda',v.motivo].filter(Boolean).join(' · '),data:v.criado_em,valor:v.valor_original==null?undefined:Number(v.valor_original)})),
+   ...(aberturas.data||[]).map(t=>({id:'abertura-'+t.id,tipo:'Caixa',titulo:'Caixa aberto',descricao:'Turno nº '+t.numero,data:t.aberto_em,valor:Number(t.saldo_inicial),funcionario:t.funcionario_id})),
+   ...(fechamentos.data||[]).filter(t=>!anulados.has(t.id)).map(t=>({id:'fechamento-'+t.id,tipo:'Caixa',titulo:'Caixa fechado',descricao:'Turno nº '+t.numero,data:t.fechado_em,funcionario:t.funcionario_id})),
+   ...(anulacoes.data||[]).map(t=>({id:'abertura-cancelada-'+t.turno_id,tipo:'Caixa',titulo:'Abertura de caixa cancelada',descricao:'Turno nº '+(turnoPorId.get(t.turno_id)?.numero??'—')+' · '+t.motivo,data:t.criado_em,funcionario:t.funcionario_id})),
+   ...(caixa.data||[]).map(t=>({id:'caixa-'+t.id,tipo:'Caixa',titulo:t.tipo==='sangria'?'Sangria':t.tipo==='suprimento'?'Suprimento':'Movimentação de caixa',descricao:'Turno nº '+(turnoPorId.get(t.caixa_turno_id)?.numero??'—'),data:t.criado_em,valor:Number(t.valor),turno:t.caixa_turno_id})),
+   ...(rs||[]).map(r=>({id:'crediario-'+r.id,tipo:'Crediário',titulo:'Recebimento de crediário',descricao:[r.evolux_crediario?.clientes?.nome,r.forma].filter(Boolean).join(' · '),data:r.criado_em,valor:Number(r.valor),funcionario:r.funcionario_id})),
+   ...(contas.data||[]).map(p=>({id:'conta-'+p.id,tipo:'Financeiro',titulo:'Conta paga',descricao:[p.descricao,bancoPorId.get(p.banco_id)].filter(Boolean).join(' · '),data:String(p.pago_em).length===10?p.pago_em+'T12:00:00-03:00':p.pago_em,valor:p.valor_pago==null?undefined:Number(p.valor_pago)})),
+   ...(movimentosBanco.data||[]).map(m=>({id:'banco-'+m.id,tipo:'Bancos',titulo:Number(m.valor)>0?'Entrada bancária':'Saída bancária',descricao:[bancoPorId.get(m.banco_id),m.descricao].filter(Boolean).join(' · '),data:m.data+'T12:00:00-03:00',valor:Number(m.valor),funcionario:m.operador_id})),
+   ...(ajustes.data||[]).map(a=>({id:'ajuste-produto-'+a.id,tipo:'Estoque',titulo:'Ajuste de estoque',descricao:produtoPorId.get(a.produto_id)??'Produto',data:a.created_at})),
+   ...(estoque.data||[]).map(a=>({id:'estoque-'+a.id,tipo:'Estoque',titulo:'Ajuste de estoque da grade',descricao:[produtoPorId.get(a.produto_id),a.codigo_barras,'De '+a.estoque_anterior+' para '+a.estoque_novo+' unidades'].filter(Boolean).join(' · '),data:a.criado_em})),
+  ];
+  const ids=[...new Set(eventos.map(e=>e.funcionario??turnoPorId.get(e.turno??'')?.funcionario_id).filter((id):id is string=>!!id))];
+  const operadores=ids.length?await admin.from('evolux_funcionarios').select('id,nome').eq('empresa_id',empresa).in('id',ids):{data:[]};
+  const nomes=new Map((operadores.data||[]).map(o=>[o.id,o.nome]));
+  return reply({eventos:eventos.sort((a,b)=>Date.parse(b.data)-Date.parse(a.data)||a.id.localeCompare(b.id)).map(e=>({...e,operador:nomes.get(e.funcionario??turnoPorId.get(e.turno??'')?.funcionario_id??'')??null})),pendencias,limite});
+ }catch(e){console.error('Movimentações gerais',e);return reply({error:'Não foi possível consultar as movimentações.'},500);}
+}

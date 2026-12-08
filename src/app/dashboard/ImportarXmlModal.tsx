@@ -1,4 +1,5 @@
 "use client";
+import {calcularCustoXml} from "@/lib/custo-nfe";
 import NumericInput from "../NumericInput";
 
 
@@ -12,7 +13,7 @@ const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabase
 type FornecedorDados = { razao_social:string; nome_fantasia:string; cnpj:string; inscricao_estadual:string; telefone:string; email:string; cep:string; logradouro:string; numero:string; complemento:string; bairro:string; cidade:string; uf:string };
 type FornecedorStatus = "consultando" | "existente" | "nao_cadastrado" | "salvando" | "indisponivel";
 const vazio: FornecedorDados = {razao_social:"",nome_fantasia:"",cnpj:"",inscricao_estadual:"",telefone:"",email:"",cep:"",logradouro:"",numero:"",complemento:"",bairro:"",cidade:"",uf:""};
-type ItemNfe = { numero: string; codigo: string; descricao: string; ean: string; unidade: string; quantidade: string; valorUnitario: string; total: string; ncm: string; pmc?: string; custoBase?: number; st?: number };
+type ItemNfe = { numero: string; codigo: string; descricao: string; ean: string; unidade: string; quantidade: string; valorUnitario: string; total: string; ncm: string; pmc?: string; outrasDespesas?: number; st?: number };
 type NotaNfe = { chave: string; numero: string; serie: string; emissao: string; cnpj: string; fornecedor: string; valorTotal: string; itens: ItemNfe[]; modelo: string; tipo: string; fornecedorDados: FornecedorDados; duplicatas?: {parcela:string;vencimento:string;valor:number}[] };
 const texto = (no: Element | null, nome: string) => Array.from(no?.children ?? []).find(el => el.localName === nome)?.textContent?.trim() ?? "";
 const filho = (no: Element | null, nome: string) => Array.from(no?.children ?? []).find(el => el.localName === nome) ?? null;
@@ -53,7 +54,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   function restaurarPosicao(pos:number){requestAnimationFrame(()=>{if(conteudoRef.current)conteudoRef.current.scrollTop=pos;});}
   function restaurarItens(numero?:string){guardarPosicao();setItensProntos(false);setIgnorados(old=>numero===undefined?[]:old.filter(n=>n!==numero));}
 
-  const ativos=useMemo(()=>nota?.itens.filter(i=>!ignorados.includes(i.numero))??[],[nota,ignorados]);
+  const ativos=useMemo(()=>nota?.itens.filter(i=>!ignorados.includes(i.numero)).sort((a,b)=>Number(a.numero)-Number(b.numero))??[],[nota,ignorados]);
   const [erro,setErro]=useState("");
   const [nomeArquivo,setNomeArquivo]=useState("");
   const [lendo,setLendo]=useState(false);
@@ -118,32 +119,56 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
     if(le){setErroPrecos(le.message);setCarregandoPrecos(false);return;}
     const porCodigo=new Map((links||[]).map(l=>[l.codigo_fornecedor,l]));
     const ids=[...new Set((links||[]).map(l=>l.produto_id))];
-    const vids=[...new Set((links||[]).map(l=>l.variacao_id).filter(Boolean))] as string[];
-    const [p,v]=await Promise.all([
-      supabase.from("produtos").select("id,descricao,preco_venda").eq("empresa_id",empresaId).in("id",ids.length?ids:["00000000-0000-0000-0000-000000000000"]),
-      supabase.from("produto_variacoes").select("id,preco_venda").eq("empresa_id",empresaId).in("id",vids.length?vids:["00000000-0000-0000-0000-000000000000"])
-    ]);
+    const p = await supabase.from("produtos").select("id,preco_venda").eq("empresa_id",empresaId).in("id",ids);
     setCarregandoPrecos(false);
-    if(p.error||v.error){setErroPrecos((p.error||v.error)?.message||"Erro na consulta dos preços");return;}
-    const pm=new Map((p.data||[]).map(x=>[x.id,x]));const vm=new Map((v.data||[]).map(x=>[x.id,x]));
+    if(p.error){setErroPrecos(p.error.message);return;}
+    const pm=new Map((p.data||[]).map(x=>[x.id,x]));
     const registros:Record<string,{produto_id:string;variacao_id:string|null;descricao:string;anterior:number;novo:string}>={};
     for(const item of ativos){
       const link=porCodigo.get(item.codigo);const prod=link&&pm.get(link.produto_id);
       if(!link||!prod){setErroPrecos(`Vínculo do item ${item.numero} não encontrado. Volte à etapa anterior.`);return;}
-      const especifico=link.variacao_id?vm.get(link.variacao_id)?.preco_venda:null;
-      const anterior=Number(especifico??prod.preco_venda??0);
+      const anterior=Number(prod.preco_venda??0);
       registros[item.numero]={produto_id:link.produto_id,variacao_id:link.variacao_id,descricao:item.descricao,anterior,novo:precos[item.numero]?.produto_id===link.produto_id&&precos[item.numero]?.variacao_id===link.variacao_id?precos[item.numero].novo:anterior>0?String(anterior):""};
+    }
+    const porProduto = new Map<string, string>();
+    for (const registro of Object.values(registros)) {
+      if (!porProduto.has(registro.produto_id)) porProduto.set(registro.produto_id, registro.novo);
+      registro.novo = porProduto.get(registro.produto_id) ?? registro.novo;
     }
     setPrecos(registros);setFracionamentoConfirmado(false);setEtapa(2);
   }
+  function alterarPrecoProduto(numero: string, novo: string) {
+    setPrecos(atuais => {
+      const produto = atuais[numero]?.produto_id;
+      return Object.fromEntries(Object.entries(atuais).map(([id, preco]) =>
+        [id, preco.produto_id === produto ? { ...preco, novo } : preco]));
+    });
+  }
+
   const conversoesValidas=ativos.every(i=>{
     const n=Number(fatores[i.numero]??"1");
     return Number.isSafeInteger(n)&&n>=1&&n<=100000;
   })??false;
 
-  function custoOriginal(i:ItemNfe,com:boolean){return i.custoBase==null?null:Math.round((i.custoBase+(com?(i.st??0):0))/(Number(i.quantidade)*Number(fatores[i.numero]??1))*10000)/10000;}
+  function custoOriginal(i:ItemNfe,com:boolean){return calcularCustoXml(i.valorUnitario,i.quantidade,fatores[i.numero]??1,com?(i.st??0)+(i.outrasDespesas??0):0);}
   function temST(i:ItemNfe){return (i.st??0)>0&&!custos[i.numero]?.ignorarST;}
   function custoFinal(i:ItemNfe,com:boolean){if(com&&!temST(i))return custoFinal(i,false);const raw=custos[i.numero]?.[com?"com":"sem"];return raw===undefined?custoOriginal(i,com):raw.trim()===""?null:Number(raw.replace(",","."));}
+  const temPmcNaNota=ativos.some(i=>pmcUnitario(i,Number(fatores[i.numero]??1))!==null);
+  const mostrarColunasPmc=temPmcNaNota&&filtroPmc!=="sem";
+  const itensPmc=ativos.flatMap(i=>{
+    const fator=Number(fatores[i.numero]??1), valor=pmcUnitario(i,fator);
+    return valor!==null&&precos[i.numero]&&(fator===1||fracionamentoConfirmado)?[{numero:i.numero,valor}]:[];
+  });
+  const usaPmc=(numero:string,valor:number)=>!!pmcAtivo[numero]&&Number(precos[numero]?.novo)===valor;
+  const todosPmc=itensPmc.length>0&&itensPmc.every(i=>usaPmc(i.numero,i.valor));
+  function alternarPmc(todos:boolean){
+    setPmcAtivo(old=>({...old,...Object.fromEntries(itensPmc.map(i=>[i.numero,todos]))}));
+    if(todos)setPrecos(old=>{
+      const novo={...old};
+      for(const i of itensPmc)novo[i.numero]={...novo[i.numero],novo:i.valor.toFixed(2)};
+      return novo;
+    });
+  }
   const custosValidos=ativos.every(i=>{const a=custoFinal(i,false),b=custoFinal(i,true);return a!==null&&b!==null&&Number.isFinite(a)&&Number.isFinite(b)&&a>=0&&b>=a&&custoOriginal(i,false)!==null;})??false;
   const parcelas=nota?.duplicatas??[];
   const totalCentavos=parcelas.reduce((a,d)=>a+Math.round(d.valor*100),0);
@@ -184,8 +209,8 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
       const ide=filho(inf,"ide"),emit=filho(inf,"emit"),total=filho(filho(inf,"total"),"ICMSTot");
       if(!inf || !ide || !emit)throw new Error("O XML não contém os dados essenciais da NF-e.");
       const itens=Array.from(inf.children).filter(el=>el.localName==="det").map((det,i)=>{
-        const prod=filho(det,"prod");const imp=filho(det,"imposto");const icms=filho(imp,"ICMS")?.children[0]??null;const ipi=filho(filho(imp,"IPI"),"IPITrib");const n=(el:Element|null,k:string)=>Number(texto(el,k)||0);return {
-          custoBase:n(prod,"vProd")+n(prod,"vFrete")+n(prod,"vSeg")+n(prod,"vOutro")-n(prod,"vDesc")+n(ipi,"vIPI"),st:n(icms,"vICMSST")+n(icms,"vFCPST"),
+        const prod=filho(det,"prod");const imp=filho(det,"imposto");const icms=filho(imp,"ICMS")?.children[0]??null;const n=(el:Element|null,k:string)=>Number(texto(el,k)||0);return {
+          outrasDespesas:n(prod,"vOutro"),st:n(icms,"vICMSST"),
           numero:det.getAttribute("nItem")??String(i+1),codigo:texto(prod,"cProd"),descricao:texto(prod,"xProd"),ean:texto(prod,"cEAN"),unidade:texto(prod,"uCom"),quantidade:texto(prod,"qCom"),valorUnitario:texto(prod,"vUnCom"),total:texto(prod,"vProd"),ncm:texto(prod,"NCM"),pmc:texto(filho(prod,"med"),"vPMC")
         };
       });
@@ -352,17 +377,18 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
              onIgnorar={numero=>{guardarPosicao();setItensProntos(false);setIgnorados(old=>[...new Set([...old,numero])]);}}
              controleST={(()=>{
                const elegiveis=ativos.filter(x=>(x.st??0)>0);
-               const todos=elegiveis.length>0&&elegiveis.every(temST);
+               if(!elegiveis.length)return null;
+               const todos=elegiveis.every(temST);
                const algum=elegiveis.some(temST);
-               return <button type="button" role="switch" aria-checked={todos} aria-label="Considerar ST em todos os itens elegíveis" title={todos?"Desativar ST de todos":"Ativar ST de todos"} disabled={!elegiveis.length} onClick={()=>{guardarPosicao();setCustos(old=>{const next={...old};for(const item of elegiveis)next[item.numero]={...old[item.numero],ignorarST:todos};return next;});}}><span style={{display:"inline-block",position:"relative",width:30,height:18,borderRadius:12,background:todos?"#16834b":algum?"#b7791f":"#a0a6af",flexShrink:0}}><span style={{position:"absolute",top:3,left:todos?15:algum?9:3,width:12,height:12,borderRadius:"50%",background:"white"}}/></span>{todos?"Desativar todos":"Ativar todos"}</button>;
+               return <button type="button" className="ev-pmc-toggle ev-st-switch" role="switch" aria-checked={todos} data-misto={algum&&!todos||undefined} aria-label="Considerar ST em todos os itens elegíveis" title={todos?"Desativar ST de todos":"Ativar ST de todos"} onClick={()=>{guardarPosicao();setCustos(old=>{const next={...old};for(const item of elegiveis)next[item.numero]={...old[item.numero],ignorarST:todos};return next;});}}><span aria-hidden="true"/></button>;
              })()}
              renderCustos={(numero,com)=>{
                const i=ativos.find(x=>x.numero===numero);if(!i)return null;
                const possuiST=(i.st??0)>0, ligado=temST(i), k=com?"com":"sem";
                const campo=<div className="ev-cost-field"><NumericInput decimalSeparator="." type="number" min="0" step="0.0001" aria-label={`${com?"Custo com ST":"Custo sem ST"} item ${i.numero}`} value={custos[i.numero]?.[k]??custoOriginal(i,com)?.toFixed(4)??""} onChange={e=>setCustos(old=>({...old,[i.numero]:{...old[i.numero],[k]:e.target.value}}))}/>{custos[i.numero]?.[k]!==undefined&&<button type="button" title="Restaurar custo XML" onClick={()=>setCustos(old=>{const next={...old[i.numero]};delete next[k];return {...old,[i.numero]:next};})}>↶</button>}</div>;
-               return <div style={{display:"flex",flexDirection:"column",gap:4,width:"100%",minWidth:0}}>
+               return <div className="ev-st-linha">
                  {com&&!ligado?<div style={{height:34,display:"flex",alignItems:"center",justifyContent:"center",color:"#64748b"}}>—</div>:campo}
-                 <div style={{height:22,display:"flex",alignItems:"center",justifyContent:"center"}}>{com&&possuiST&&<button type="button" role="switch" aria-checked={ligado} aria-label={`Considerar ST no item ${i.numero}`} title="Considerar ST no custo gerencial" onClick={()=>setCustos(old=>({...old,[numero]:{...old[numero],ignorarST:ligado}}))} style={{display:"inline-flex",alignItems:"center",gap:4,border:0,background:"transparent",padding:0,cursor:"pointer",fontSize:10,color:"#475569",whiteSpace:"nowrap"}}><span style={{display:"inline-block",position:"relative",width:30,height:18,borderRadius:12,background:ligado?"#16834b":"#a0a6af",flexShrink:0}}><span style={{position:"absolute",top:3,left:ligado?15:3,width:12,height:12,borderRadius:"50%",background:"white"}}/></span>Considerar ST</button>}</div>
+                 {com&&possuiST&&<button type="button" className="ev-pmc-toggle ev-st-switch" role="switch" aria-checked={ligado} aria-label={`Considerar ST no item ${i.numero}`} title="Considerar ST no custo gerencial" onClick={()=>setCustos(old=>({...old,[numero]:{...old[numero],ignorarST:ligado}}))} ><span aria-hidden="true"/></button>}
                </div>;
              }}
               fatores={fatores} onFatorChange={(numero,valor)=>{setFatores(old=>({...old,[numero]:valor}));setCustos(old=>{const next={...old};delete next[numero];return next;});}}/>
@@ -371,17 +397,18 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
              <h3>Conferir preços de venda</h3>
              <p>Confira a conversão das embalagens antes de finalizar. O estoque será movimentado em unidades de venda.</p>
              <div style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",marginBottom:10}}>
-               <label>Produtos: <select value={filtroPmc} onChange={e=>setFiltroPmc(e.target.value)}><option value="todos">Todos</option><option value="com">Com PMC</option><option value="sem">Sem PMC</option></select></label>
-               <button type="button" className="ev-xml-save" onClick={()=>{if(!nota)return;setPrecos(old=>{const next={...old};for(const i of ativos){const f=Number(fatores[i.numero]??"1"),p=pmcUnitario(i,f);if(p!==null&&next[i.numero]&&(f===1||fracionamentoConfirmado))next[i.numero]={...next[i.numero],novo:p.toFixed(2)};}return next;});}}>Usar PMC em todos os elegíveis</button>
+               {temPmcNaNota&&<label>Produtos: <select value={filtroPmc} onChange={e=>setFiltroPmc(e.target.value)}><option value="todos">Todos</option><option value="com">Com PMC</option><option value="sem">Sem PMC</option></select></label>}
                <label><input type="checkbox" checked={fracionamentoConfirmado} onChange={e=>setFracionamentoConfirmado(e.target.checked)}/> Conferi a apresentação e a permissão de fracionamento</label>
              </div>
-             <p>PMC informado no XML: confira a tabela CMED vigente. A conversão usa unidades por embalagem, não a quantidade total comprada.</p>
-             <div className="ev-price-scroll"><table><thead><tr><th>Produto</th><th>Qtd. XML</th><th>Apresentação</th><th>Entrada (UN)</th><th>Custo/UN</th><th>Custo com ST/UN</th><th>Venda anterior</th><th>PMC/UN</th><th>Usar PMC</th><th>Venda/UN *</th></tr></thead><tbody>
-               {ativos.filter(i=>filtroPmc==="todos"||(filtroPmc==="com") === (pmcUnitario(i,Number(fatores[i.numero]??"1"))!==null)).map(i=>{const fator=Number(fatores[i.numero]??"1");const pmc=pmcUnitario(i,fator);return <tr key={i.numero}><td>{i.descricao}<small style={{display:"block",color:"#64748b"}}>XML: {i.unidade||"UN"} · Custo embalagem: {reais(i.valorUnitario)}</small></td><td>{i.quantidade} {i.unidade}</td><td><strong>{fator===1?(i.unidade||"UN"):`CX${fator}`}</strong><small style={{display:"block",color:"#64748b"}}>Definida na etapa 1</small></td><td>{Number.isSafeInteger(fator)&&fator>0?(Number(i.quantidade)*fator).toLocaleString("pt-BR"):"—"}</td><td>{reais(String(custoFinal(i,false)??""))}</td><td>{temST(i)?reais(String(custoFinal(i,true)??"")):"—"}</td><td>{reais(String(precos[i.numero]?.anterior??0))}</td><td>{pmc===null?"—":reais(String(pmc))}{pmc!==null&&fator>1&&<small style={{display:"block"}}>XML: {reais(i.pmc??"")}</small>}{pmc!==null&&pmc<Number(i.valorUnitario)/fator&&<small style={{display:"block",color:"#b45309"}}>Abaixo do custo XML</small>}</td><td>{pmc!==null?<button type="button" role="switch" aria-label={`Usar PMC ${i.descricao}`} aria-checked={!!pmcAtivo[i.numero]&&Number(precos[i.numero]?.novo)===pmc} className="ev-pmc-toggle" disabled={fator>1&&!fracionamentoConfirmado} onClick={()=>{const ligado=!!pmcAtivo[i.numero]&&Number(precos[i.numero]?.novo)===pmc;setPmcAtivo(old=>({...old,[i.numero]:!ligado}));if(!ligado)setPrecos(old=>{const next={...old};const alvo=old[i.numero];for(const item of ativos){const v=old[item.numero];if(v&&alvo&&v.produto_id===alvo.produto_id&&v.variacao_id===alvo.variacao_id&&Number(fatores[item.numero]??1)===fator)next[item.numero]={...v,novo:pmc.toFixed(2)};}return next;});}}><span/></button>:"—"}</td><td><NumericInput decimalSeparator="." aria-label={`Preço de venda por unidade do item ${i.numero}`} type="number" min="0.01" step="0.01" value={precos[i.numero]?.novo??""} onChange={e=>{setPmcAtivo(old=>({...old,[i.numero]:false}));setPrecos(old=>({...old,[i.numero]:{...old[i.numero],novo:e.target.value}}));}}/></td></tr>})}
+             {mostrarColunasPmc&&<p>PMC informado no XML: confira a tabela CMED vigente. A conversão usa unidades por embalagem, não a quantidade total comprada.</p>}
+             <div className="ev-price-scroll" data-pmc={mostrarColunasPmc}><table>
+               <colgroup><col className="ev-preco-item"/><col/><col className="ev-preco-coluna"/><col className="ev-preco-apresentacao"/><col className="ev-preco-coluna"/><col className="ev-preco-coluna"/><col className="ev-preco-coluna"/><col className="ev-preco-coluna"/>{mostrarColunasPmc&&<><col className="ev-preco-coluna"/><col className="ev-preco-pmc"/></>}<col className="ev-preco-venda"/></colgroup>
+               <thead><tr><th>Item</th><th>Produto</th><th>Qtd. XML</th><th>Apresentação</th><th>Entrada (UN)</th><th>Custo/UN</th><th>Custo com ST/UN</th><th>Venda anterior</th>{mostrarColunasPmc&&<><th>PMC/UN</th><th><div className="ev-pmc-cabecalho">Usar PMC<button type="button" role="switch" aria-checked={todosPmc} aria-label="Usar PMC em todos os itens elegíveis" title={todosPmc?"Desligar PMC de todos":"Usar PMC em todos os itens elegíveis"} className="ev-pmc-toggle" disabled={!itensPmc.length} onClick={()=>alternarPmc(!todosPmc)}><span aria-hidden="true"/></button></div></th></>}<th>Venda/UN *</th></tr></thead><tbody>
+               {ativos.filter(i=>!temPmcNaNota||filtroPmc==="todos"||(filtroPmc==="com") === (pmcUnitario(i,Number(fatores[i.numero]??"1"))!==null)).map(i=>{const fator=Number(fatores[i.numero]??"1");const pmc=pmcUnitario(i,fator);return <tr key={i.numero}><td>{i.numero}</td><td>{i.descricao}<small style={{display:"block",color:"#64748b"}}>XML: {i.unidade||"UN"} · Custo embalagem: {reais(i.valorUnitario)}</small></td><td>{i.quantidade} {i.unidade}</td><td><strong>{fator===1?(i.unidade||"UN"):`CX${fator}`}</strong><small style={{display:"block",color:"#64748b"}}>Definida na etapa 1</small></td><td>{Number.isSafeInteger(fator)&&fator>0?(Number(i.quantidade)*fator).toLocaleString("pt-BR"):"—"}</td><td>{reais(String(custoFinal(i,false)??""))}</td><td>{temST(i)?reais(String(custoFinal(i,true)??"")):"—"}</td><td>{reais(String(precos[i.numero]?.anterior??0))}</td>{mostrarColunasPmc&&<><td>{pmc===null?null:reais(String(pmc))}{pmc!==null&&fator>1&&<small style={{display:"block"}}>XML: {reais(i.pmc??"")}</small>}{pmc!==null&&pmc<Number(i.valorUnitario)/fator&&<small style={{display:"block",color:"#b45309"}}>Abaixo do custo XML</small>}</td><td>{pmc!==null?<button type="button" role="switch" aria-label={`Usar PMC ${i.descricao}`} aria-checked={!!pmcAtivo[i.numero]&&Number(precos[i.numero]?.novo)===pmc} className="ev-pmc-toggle" disabled={fator>1&&!fracionamentoConfirmado} onClick={()=>{const ligado=!!pmcAtivo[i.numero]&&Number(precos[i.numero]?.novo)===pmc;setPmcAtivo(old=>({...old,[i.numero]:!ligado}));if(!ligado)alterarPrecoProduto(i.numero,pmc.toFixed(2));}}><span/></button>:null}</td></>}<td><NumericInput decimalSeparator="." aria-label={`Preço de venda por unidade do item ${i.numero}`} type="number" min="0.01" step="0.01" value={precos[i.numero]?.novo??""} onChange={e=>{setPmcAtivo(old=>({...old,[i.numero]:false}));alterarPrecoProduto(i.numero,e.target.value);}}/></td></tr>})}
              </tbody></table></div>
              <p className="ev-conversion-hint">Exemplo: selecione CX12 na coluna Un. da etapa 1 para converter cada caixa em 12 unidades. Se o XML já estiver em unidades, mantenha UN. O custo unitário é calculado automaticamente. Preço de venda nesta etapa é por unidade.</p>
               {!custosValidos&&<p className="ev-xml-error">Confira os custos: valores não negativos e custo com ST igual ou superior ao custo sem ST. Rascunhos sem custos originais devem ser reimportados.</p>}
-              {!valoresValidos&&<p className="ev-xml-error">Confira todos os preços: devem ser positivos e não ultrapassar o PMC unitário informado no XML, quando disponível.</p>}
+              {!valoresValidos&&<p className="ev-xml-error">Confira todos os preços: devem ser positivos{temPmcNaNota?" e respeitar o PMC unitário dos itens que o têm no XML":""}.</p>}
               {!conversoesValidas&&<p className="ev-xml-error">Informe um número inteiro de unidades por embalagem (mínimo 1).</p>}
               {erroPrecos&&<p className="ev-xml-error" role="alert">{erroPrecos}</p>}
            </section>}
@@ -394,7 +421,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
           <strong>{finalizado ? "Entrada finalizada" : etapa===3 ? "Etapa 3 — conferência financeira" : etapa===2 ? "Etapa 2 — preços de venda" : itensProntos && statusFornecedor === "existente" ? "Todos os itens vinculados" : "Etapa 1 — vincule todos os produtos"}</strong>
           <small>{finalizado ? resultado : etapa===1?"Salve os vínculos e continue para os preços. O estoque ainda não será alterado.":etapa===2?"Confira os preços e continue para os boletos.":"Confirme o financeiro para registrar a entrada."}</small>
         </div>
-        <div className="ev-xml-footer-buttons">{nota&&!custosValidos&&<small style={{color:"#b91c1c"}}>Confira os custos: ajuste o custo com ST ou desative Considerar ST.</small>}
+        <div className="ev-xml-footer-buttons">{nota&&!custosValidos&&<small style={{color:"#b91c1c"}}>Confira os custos: ajuste o custo com ST ou desligue o ST.</small>}
           {etapa!==1&&!finalizado&&<button type="button" className="ev-xml-close" onClick={()=>setEtapa(etapa===3?2:1)} disabled={finalizando}>Voltar</button>}
           <button type="button" id="ev-xml-finalizar" className="ev-xml-save"
             disabled={!nota || !empresaId || statusFornecedor !== "existente" || !fornecedorId || !ativos.length || !itensProntos || finalizando || finalizado || carregandoPrecos || !custosValidos || !conversoesValidas || (etapa!==1&&!valoresValidos) || (etapa===3&&(!financeiroValido||!financeiroConfirmado)) || nota.modelo !== "55" || !/^[0-9]{44}$/.test(nota.chave) || checandoDuplicidade || !duplicidadeVerificada || Boolean(notaDuplicada) || Boolean(erroConsultaNota)}
@@ -412,24 +439,27 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
       .ev-xml-overlay > .ev-xml-modal { box-sizing:border-box!important; height:calc(100dvh - 20px)!important; max-height:calc(100dvh - 20px)!important; min-height:0!important; display:flex!important; flex-direction:column!important; overflow:hidden!important; margin:0!important; }
       .ev-xml-overlay .ev-xml-head, .ev-xml-overlay .ev-xml-footer { flex:0 0 auto!important; }
       .ev-xml-overlay .ev-xml-content { flex:1 1 0!important; min-height:0!important; max-height:none!important; overflow-y:auto!important; overflow-x:hidden!important; overscroll-behavior:contain; }
-      .ev-xml-overlay .ev-xml-content :is(.ev-link-section,.ev-link-table-wrap,.ev-price-stage,.ev-price-scroll,.ev-xml-table) { overflow:visible!important; height:auto!important; max-height:none!important; min-height:0!important; }
-      .ev-xml-overlay .ev-link-table { width:100%!important; min-width:0!important; }
+      .ev-xml-overlay .ev-xml-content :is(.ev-link-section,.ev-price-stage,.ev-price-scroll,.ev-xml-table) { overflow:visible!important; height:auto!important; max-height:none!important; min-height:0!important; }
+
       .ev-xml-overlay :is(.ev-link-table,.ev-price-scroll table) th { position:sticky!important; top:0!important; z-index:2; }
       .ev-xml-overlay .ev-xml-footer { background:#fff!important; }
       .ev-xml-overlay .ev-xml-content {padding-top:0!important;}
-      .ev-xml-overlay .ev-price-scroll table {table-layout:fixed!important;width:100%!important;min-width:0!important;}
+      .ev-xml-overlay .ev-price-scroll {overflow-x:auto!important}
+      .ev-xml-overlay .ev-price-scroll table {table-layout:fixed!important;width:100%!important;min-width:820px!important;}
+      .ev-xml-overlay .ev-price-scroll[data-pmc=true] table {min-width:1020px!important;}
+      .ev-preco-item{width:52px}.ev-preco-coluna{width:8%}.ev-preco-apresentacao{width:9%}.ev-preco-pmc{width:9%}.ev-preco-venda{width:13%}
       .ev-xml-overlay .ev-price-scroll th {width:auto!important;}
-      .ev-xml-overlay .ev-price-scroll th:first-child {width:24%!important;}
-      .ev-xml-overlay .ev-price-scroll th:last-child {width:13%!important;}
       .ev-xml-overlay .ev-price-scroll :is(th,td) {text-align:center!important;vertical-align:middle!important;overflow-wrap:anywhere;padding:8px 6px!important;box-sizing:border-box;}
-      .ev-xml-overlay .ev-price-scroll :is(th,td):first-child {text-align:left!important;}
-      .ev-xml-overlay .ev-price-scroll :is(th,td):is(:nth-child(5),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(10)) {text-align:right!important;font-variant-numeric:tabular-nums;}
-      .ev-xml-overlay .ev-price-scroll :is(th,td):nth-child(9) {text-align:center!important;}
+      .ev-xml-overlay .ev-price-scroll :is(th,td):nth-child(2) {text-align:left!important;}
+      .ev-xml-overlay .ev-price-scroll :is(th,td):is(:nth-child(6),:nth-child(7),:nth-child(8),:last-child),.ev-xml-overlay .ev-price-scroll[data-pmc=true] :is(th,td):nth-child(9) {text-align:right!important;font-variant-numeric:tabular-nums;}
       .ev-xml-overlay .ev-price-scroll td:last-child input {display:block!important;width:100%!important;min-width:0!important;height:36px!important;box-sizing:border-box!important;padding:6px 10px!important;border:1px solid #aebed0!important;border-radius:7px!important;background:#fff!important;color:#10234b!important;text-align:right!important;font:inherit!important;font-variant-numeric:tabular-nums;}
       .ev-xml-overlay .ev-price-scroll td:last-child input:focus {outline:2px solid #86b6fa!important;outline-offset:0;}
-      .ev-pmc-toggle {display:inline-flex!important;align-items:center!important;width:42px!important;height:24px!important;padding:3px!important;border:0!important;border-radius:20px!important;background:#94a3b8!important;cursor:pointer;}
+      .ev-pmc-toggle {display:inline-flex!important;flex:none;align-items:center!important;width:42px!important;height:24px!important;padding:3px!important;border:0!important;border-radius:20px!important;background:#94a3b8!important;cursor:pointer;}
       .ev-pmc-toggle[aria-checked=true] {background:#087b42!important;justify-content:flex-end!important;}
-      .ev-pmc-toggle span {width:18px;height:18px;background:white;border-radius:50%;}
+      .ev-pmc-toggle span {flex:none;width:18px;height:18px;background:white;border-radius:50%;}
+.ev-pmc-toggle[data-misto=true]{background:#98600e!important;justify-content:center!important}
+.ev-pmc-cabecalho{display:flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}
+.ev-pmc-toggle:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
       .ev-finance-stage{max-width:1000px;margin:12px auto!important;padding:16px!important;box-sizing:border-box}
       .ev-fin-totais{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0;color:#52647e;font-size:13px}
       .ev-fin-totais>div{padding:12px;background:#f1f5fa;border:1px solid #dce5f0;border-radius:8px}
@@ -457,9 +487,8 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
         .ev-price-scroll td{padding:8px 5px;border-bottom:1px solid #e6edf6;vertical-align:middle;line-height:1.4}
         .ev-price-scroll tbody tr:last-child td{border-bottom:0}
         .ev-price-scroll tbody tr:nth-child(even){background:#f8fafd}
-        .ev-price-scroll th:nth-child(1){width:25%}.ev-price-scroll th:nth-child(2){width:8%}.ev-price-scroll th:nth-child(3){width:9%}.ev-price-scroll th:nth-child(4){width:8%}.ev-price-scroll th:nth-child(5){width:10%}.ev-price-scroll th:nth-child(6){width:10%}.ev-price-scroll th:nth-child(7){width:10%}.ev-price-scroll th:nth-child(8){width:9%}.ev-price-scroll th:nth-child(9){width:11%}
         .ev-price-scroll th:nth-child(2),.ev-price-scroll th:nth-child(4),.ev-price-scroll th:nth-child(5),.ev-price-scroll th:nth-child(6),.ev-price-scroll td:nth-child(2),.ev-price-scroll td:nth-child(4),.ev-price-scroll td:nth-child(5),.ev-price-scroll td:nth-child(6){text-align:right;white-space:normal;font-variant-numeric:tabular-nums}
-        .ev-price-scroll td:first-child{font-weight:600;overflow-wrap:anywhere}
+        .ev-price-scroll td:nth-child(2){font-weight:600;overflow-wrap:anywhere}
         .ev-price-scroll td:last-child,.ev-price-scroll td:nth-child(3){padding:7px 9px}
         .ev-price-scroll input{display:block;width:100%;min-width:0;min-height:36px;box-sizing:border-box;padding:9px 11px;border:1px solid #c4d5ea;border-radius:8px;background:#fff;color:#10234b;font:600 14px Arial,Helvetica,sans-serif;font-variant-numeric:tabular-nums;text-align:right;outline:none}
         .ev-price-scroll input:focus{border-color:#1765d5;box-shadow:0 0 0 3px #1765d522}
@@ -480,7 +509,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
        .ev-xml-confirm-supplier:disabled{opacity:.55;cursor:not-allowed}
        .ev-xml-success{background:#eaf8ef;color:#17633b!important;border-radius:8px;padding:12px}
        @media(max-width:650px){.ev-xml-supplier{padding:14px}.ev-xml-supplier-grid{grid-template-columns:1fr}}
-.ev-xml-modal{width:min(1380px,100%)!important}.ev-xml-head{padding:12px 20px!important}.ev-xml-head h2{font-weight:750!important;font-size:21px!important}.ev-xml-file input{background:#f8fbff}.ev-xml-details>div{background:#f3f7fd!important;border:1px solid #e0e9f6}.ev-xml-supplier{padding:13px 17px!important}.ev-xml-supplier h3{font-size:14px!important}.ev-xml-footer{background:#fff;box-shadow:0 -5px 18px #0b24540a}.ev-xml-footer .ev-xml-save{padding:13px 18px!important;font-size:14px}.ev-xml-overlay{position:fixed;inset:0;z-index:1200;background:#07162fa8;display:flex;align-items:center;justify-content:center;padding:18px}.ev-xml-modal{background:#fff;border-radius:15px;width:min(1080px,100%);max-height:calc(100dvh - 36px);display:flex;flex-direction:column;overflow:hidden;color:#10234b;box-shadow:0 24px 70px #06152c66}.ev-xml-head{padding:20px 23px;border-bottom:1px solid #dce5f0;display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.ev-xml-head h2{font-size:21px;margin:0}.ev-xml-head p{font-size:13px;color:#60728a;margin:7px 0 0}.ev-xml-head button{border:0;background:#edf3fa;color:#18365f;border-radius:8px;width:34px;height:34px;font-size:24px;cursor:pointer}.ev-xml-content{padding:20px 23px;overflow:auto;min-height:180px}.ev-xml-file{display:flex;flex-direction:column;gap:10px;font-size:13px;font-weight:700}.ev-xml-file input{border:1px dashed #9bb4d8;padding:17px;border-radius:9px;max-width:100%;font-weight:400}.ev-xml-small{font-size:12px;color:#64748b}.ev-xml-error{background:#fff0ee;color:#9c2f21;padding:12px;border-radius:8px}.ev-xml-notice{background:#eff5fd;padding:12px;border-radius:8px;font-size:12px;margin:18px 0}.ev-xml-details{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ev-xml-details>div{display:flex;flex-direction:column;gap:6px;padding:13px;background:#f3f6fb;border-radius:9px;min-width:0;overflow-wrap:anywhere}.ev-xml-details small,.ev-xml-details span{font-size:12px;color:#60728a}.ev-xml-details strong{font-size:14px}.ev-xml-key{font-size:12px;overflow-wrap:anywhere}.ev-xml-table{overflow:auto;border:1px solid #dce5f0;border-radius:8px}.ev-xml-table table{border-collapse:collapse;width:100%;min-width:790px;font-size:12px}.ev-xml-table th,.ev-xml-table td{padding:10px;border-bottom:1px solid #e5ebf3;text-align:left}.ev-xml-table th{background:#f1f5fb}.ev-xml-footer{padding:15px 23px;border-top:1px solid #dce5f0;display:flex;justify-content:space-between;align-items:center;gap:12px}.ev-xml-footer span{font-size:12px;color:#64748b}.ev-xml-footer button{border:0;border-radius:8px;background:#0b2454;color:#fff;font-weight:700;padding:11px 18px;cursor:pointer}@media(max-width:650px){.ev-xml-overlay{padding:7px}.ev-xml-modal{max-height:calc(100dvh - 14px)}.ev-xml-details{grid-template-columns:1fr}.ev-xml-content{padding:14px}}
+.ev-xml-modal{width:min(1760px,100%)!important}.ev-xml-head{padding:12px 20px!important}.ev-xml-head h2{font-weight:750!important;font-size:21px!important}.ev-xml-file input{background:#f8fbff}.ev-xml-details>div{background:#f3f7fd!important;border:1px solid #e0e9f6}.ev-xml-supplier{padding:13px 17px!important}.ev-xml-supplier h3{font-size:14px!important}.ev-xml-footer{background:#fff;box-shadow:0 -5px 18px #0b24540a}.ev-xml-footer .ev-xml-save{padding:13px 18px!important;font-size:14px}.ev-xml-overlay{position:fixed;inset:0;z-index:1200;background:#07162fa8;display:flex;align-items:center;justify-content:center;padding:18px}.ev-xml-modal{background:#fff;border-radius:15px;width:min(1080px,100%);max-height:calc(100dvh - 36px);display:flex;flex-direction:column;overflow:hidden;color:#10234b;box-shadow:0 24px 70px #06152c66}.ev-xml-head{padding:20px 23px;border-bottom:1px solid #dce5f0;display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.ev-xml-head h2{font-size:21px;margin:0}.ev-xml-head p{font-size:13px;color:#60728a;margin:7px 0 0}.ev-xml-head button{border:0;background:#edf3fa;color:#18365f;border-radius:8px;width:34px;height:34px;font-size:24px;cursor:pointer}.ev-xml-content{padding:20px 23px;overflow:auto;min-height:180px}.ev-xml-file{display:flex;flex-direction:column;gap:10px;font-size:13px;font-weight:700}.ev-xml-file input{border:1px dashed #9bb4d8;padding:17px;border-radius:9px;max-width:100%;font-weight:400}.ev-xml-small{font-size:12px;color:#64748b}.ev-xml-error{background:#fff0ee;color:#9c2f21;padding:12px;border-radius:8px}.ev-xml-notice{background:#eff5fd;padding:12px;border-radius:8px;font-size:12px;margin:18px 0}.ev-xml-details{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ev-xml-details>div{display:flex;flex-direction:column;gap:6px;padding:13px;background:#f3f6fb;border-radius:9px;min-width:0;overflow-wrap:anywhere}.ev-xml-details small,.ev-xml-details span{font-size:12px;color:#60728a}.ev-xml-details strong{font-size:14px}.ev-xml-key{font-size:12px;overflow-wrap:anywhere}.ev-xml-table{overflow:auto;border:1px solid #dce5f0;border-radius:8px}.ev-xml-table table{border-collapse:collapse;width:100%;min-width:790px;font-size:12px}.ev-xml-table th,.ev-xml-table td{padding:10px;border-bottom:1px solid #e5ebf3;text-align:left}.ev-xml-table th{background:#f1f5fb}.ev-xml-footer{padding:15px 23px;border-top:1px solid #dce5f0;display:flex;justify-content:space-between;align-items:center;gap:12px}.ev-xml-footer span{font-size:12px;color:#64748b}.ev-xml-footer button{border:0;border-radius:8px;background:#0b2454;color:#fff;font-weight:700;padding:11px 18px;cursor:pointer}@media(max-width:650px){.ev-xml-overlay{padding:7px}.ev-xml-modal{max-height:calc(100dvh - 14px)}.ev-xml-details{grid-template-columns:1fr}.ev-xml-content{padding:14px}}
  .ev-xml-content{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}.ev-xml-head,.ev-xml-footer{flex-shrink:0}.ev-price-scroll th{position:sticky;top:0;z-index:1}.ev-draft-overlay{position:fixed;inset:0;z-index:9999;background:#07162fa8;display:grid;place-items:center;padding:16px}.ev-draft-dialog{width:min(480px,100%);background:#fff;color:#10234b;border-radius:14px;overflow:hidden;box-shadow:0 20px 60px #0005}.ev-draft-head{display:flex;align-items:center;justify-content:space-between;background:#102653;color:white;padding:14px 18px;gap:12px}.ev-draft-head h3{margin:0;font-size:16px;font-weight:700}.ev-draft-head button{color:white;background:transparent;border:1px solid #ffffff40;border-radius:7px;width:32px;height:32px;font-size:22px;cursor:pointer}.ev-draft-body{padding:20px}.ev-draft-body p{font-size:13px;color:#64748b;margin:8px 0 18px;line-height:1.5}.ev-draft-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ev-draft-body button{padding:11px 8px;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;border:1px solid transparent}.ev-draft-body button:disabled{opacity:.5;cursor:not-allowed}.ev-draft-discard{background:#fde8e8;color:#991b1b}.ev-draft-save{background:#087b42;color:white}.ev-draft-continue{width:100%;margin-top:10px;background:white;color:#102653;border-color:#cbd8e8!important}
     `}</style>
   </div>;

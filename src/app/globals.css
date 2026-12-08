@@ -130,7 +130,12 @@ body { background: var(--background); color: var(--foreground); }
 
 /* Monograma EVOLUX na marca do dashboard */
 .ev-dashboard .ev-brand-modelo2 { display: inline-flex; align-items: center; gap: 12px; }
-.ev-dashboard .ev-brand-modelo2::before { content: ""; display: inline-block; flex: 0 0 36px; width: 36px; height: 36px; background: url('/icons/evolux.svg') center/contain no-repeat; border-radius: 9px; }
+.ev-contas-abas{display:flex;gap:8px;padding:12px 18px;border-bottom:1px solid #dbe4ef}
+.ev-contas-abas button{border:1px solid #cbd8e8!important;background:#fff!important;color:#10264c!important;padding:8px 14px;border-radius:8px;cursor:pointer}
+.ev-contas-abas button[aria-pressed=true]{background:#10264c!important;color:#fff!important}
+.ev-financeiro-menu{width:min(620px,95vw);background:#fff;border-radius:14px;overflow:hidden}
+.ev-financeiro-opcoes{display:grid;gap:10px;padding:18px}
+.ev-financeiro-opcoes button{text-align:left;padding:14px;border:1px solid #dbe4ef;border-radius:10px;background:#f6f9fe;color:#112c54;font-weight:700;cursor:pointer}
 
 /* EVOLUX — densidade compacta das janelas; não altera as telas de operação. */
 :is(.ev-product-overlay,.ev-cli-overlay,.ev-cli-form-overlay,.ev-supplier-overlay,.ev-xml-overlay,.ev-ne-overlay,.ev-fin-overlay,.ev-fin-detail-overlay,.ev-desp-overlay,.ev-fp-overlay,.ev-bol-overlay,.ev-turno-overlay) { padding: 10px !important; box-sizing: border-box; }
@@ -219,3 +224,463 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .ev-history-summary{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 
 .ev-produto-identificado{min-width:0;padding:5px 8px;background:#eef4fc;color:#123c78;border:1px solid #b8cbe3;line-height:1.2;overflow-wrap:anywhere}.ev-produto-identificado strong{font-size:14px}.ev-produto-identificado small{font-size:11px;color:#475569}
+
+.ev-venda-overlay.ev-pag-overlay-ajustado { backdrop-filter: blur(3px); background: rgba(8,22,45,.55); }
+.ev-hist-tabela .ev-hist-acoes button { width:auto!important; min-width:80px; min-height:36px; padding:6px 9px!important; color:#102c58!important; background:#eef3fa!important; display:inline-flex!important; gap:5px; align-items:center; justify-content:center; }
+.ev-hist-acoes button svg { width:16px!important; height:16px!important; flex-shrink:0; }
+.ev-hist-total { display:flex; flex-wrap:wrap; gap:12px; }
+
+
+/* Fundo compartilhado dos modais do EVOLUX. */
+:root {
+  --ev-modal-desfoque: blur(5px);
+}
+
+:is(
+  .ev-bank-overlay, .ev-bol-overlay, .ev-caixa-overlay, .ev-cartao-overlay,
+  .ev-cli-form-overlay, .ev-cli-overlay, .ev-correcao-fundo, .ev-cred-shell,
+  .ev-desp-overlay, .ev-draft-overlay, .ev-empresa-overlay, .ev-fin-detail-overlay,
+  .ev-fin-overlay, .ev-form-overlay, .ev-fp-overlay, .ev-hist-fundo,
+  .ev-link-overlay, .ev-ne-overlay, .ev-pdv-cadastro-overlay, .ev-product-overlay,
+  .ev-supplier-overlay, .ev-troca-pdv-catalogo-fundo, .ev-turno-overlay,
+  .ev-venda-overlay, .ev-xml-overlay,
+  div[style*="position: fixed"]:has(> [role="dialog"][aria-modal="true"])
+) {
+  -webkit-backdrop-filter: var(--ev-modal-desfoque) !important;
+  backdrop-filter: var(--ev-modal-desfoque) !important;
+}
+
+dialog::backdrop {
+  background: rgb(8 22 45 / 56%);
+  -webkit-backdrop-filter: var(--ev-modal-desfoque);
+  backdrop-filter: var(--ev-modal-desfoque);
+}
+
+.ev-pdv-icone-svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.ev-caixa-livre .ev-m2-conteudo .ev-m2-action-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  min-inline-size: 40px;
+  block-size: 40px;
+  padding: 0;
+  color: #fff;
+}
+
+.ev-caixa-livre .ev-m2-metric > span,
+.ev-caixa-livre .ev-novo-card-titulo > span {
+  display: grid;
+  place-items: center;
+}
+
+.ev-caixa-livre .ev-m2-metric .ev-pdv-icone-svg,
+.ev-caixa-livre .ev-novo-acoes .ev-pdv-icone-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.ev-hist-tabela th.ev-hist-acoes-titulo {
+  text-align: center;
+}
+
+.ev-hist-tabela .ev-hist-acoes {
+  justify-content: center;
+}
+
+.ev-hist-tabela .ev-hist-acoes button > svg {
+  display: inline-block !important;
+  opacity: 1;
+  min-width: 16px;
+}
+
+.ev-pagamento-novo > .ev-pag-impressao-acoes > button.ev-pag-impressao-secundaria {
+  background: #f1f5fb !important;
+  color: #15345f !important;
+  border: 1px solid #bccde5 !important;
+}
+
+.ev-pagamento-novo > .ev-pag-impressao-acoes > button.ev-pag-impressao-principal {
+  background: #0b2454 !important;
+  color: #fff !important;
+  border: 1px solid #0b2454 !important;
+}
+
+.ev-pdv-produto-ausente {
+  width: min(440px, calc(100% - 32px));
+  margin: auto;
+  padding: 0;
+  border: 1px solid #dfc3a4;
+  border-radius: 15px;
+  background: #fff;
+  color: #112650;
+  box-shadow: 0 22px 65px #05143055;
+  font: 15px/1.45 Arial, sans-serif;
+}
+
+.ev-pdv-produto-ausente h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 17px 20px;
+  background: #fff1d9;
+  color: #713f12;
+  font-size: 21px;
+}
+
+.ev-pdv-produto-ausente p {
+  margin: 0;
+  padding: 18px 20px;
+  overflow-wrap: anywhere;
+}
+
+.ev-pdv-produto-ausente form {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 20px 18px;
+}
+
+.ev-pdv-produto-ausente button {
+  padding: 9px 24px;
+  border: 1px solid #0b2454;
+  border-radius: 8px;
+  background: #0b2454;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+
+/* Janelas de operação do Caixa Livre. */
+.ev-caixa-livre > .ev-caixa-modal-fundo {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: clamp(10px, 2vw, 24px) !important;
+  overflow: auto;
+  background: rgb(8 22 45 / 46%) !important;
+  /* O Caixa Livre já é desfocado abaixo. Evita aplicar o efeito duas vezes. */
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.ev-caixa-livre > :is(.ev-novo-topo, .ev-novo-conteudo, .ev-novo-rodape)[inert] {
+  filter: var(--ev-modal-desfoque);
+}
+
+.ev-caixa-modal {
+  width: min(1080px, 100%) !important;
+  max-height: min(90dvh, 900px) !important;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #dbe5f2;
+  border-radius: 16px !important;
+  background: #fff;
+  color: #142744;
+  box-shadow: 0 22px 65px #05143055;
+}
+
+.ev-caixa-modal.ev-caixa-modal-compacto {
+  width: min(520px, 100%) !important;
+}
+
+.ev-caixa-modal > .ev-caixa-modal-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  gap: 16px;
+  min-height: 62px;
+  padding: 12px 20px !important;
+  background: var(--ev-navy) !important;
+  color: #fff;
+}
+
+.ev-caixa-modal-cabecalho h2 {
+  margin: 0;
+  color: inherit !important;
+  font-size: clamp(17px, 2vw, 21px);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.ev-caixa-modal-cabecalho > .ev-caixa-modal-fechar {
+  flex: 0 0 36px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid #ffffff52;
+  border-radius: 8px;
+  background: #ffffff18;
+  color: #fff;
+}
+
+.ev-caixa-modal-fechar:hover:not(:disabled) { background: #ffffff30; }
+
+.ev-caixa-modal > .ev-caixa-modal-corpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px !important;
+}
+
+.ev-caixa-modal-movimento, .ev-caixa-modal-crediario {
+  display: grid;
+  gap: 12px;
+}
+
+.ev-caixa-modal-movimento > label {
+  display: grid;
+  gap: 6px;
+  color: #294363;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ev-caixa-modal .ev-caixa-modal-corpo :is(input:not([type="checkbox"]):not([type="radio"]), select) {
+  min-height: 40px !important;
+  padding-inline: 12px;
+  border: 1px solid #c9d9ee;
+  border-radius: 8px;
+  background: #fff;
+  color: #142744;
+}
+
+.ev-caixa-modal .ev-caixa-modal-contexto {
+  margin: 0;
+  color: #526783;
+}
+
+.ev-caixa-modal .ev-caixa-modal-acoes {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ev-caixa-modal .ev-caixa-modal-corpo :is(.ev-caixa-modal-principal,.ev-caixa-modal-secundario) {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--ev-navy);
+  border-radius: 8px;
+  background: var(--ev-navy) !important;
+  color: #fff !important;
+  font-weight: 700;
+}
+
+.ev-caixa-modal .ev-caixa-modal-corpo .ev-caixa-modal-secundario {
+  border-color: #c9d9ee;
+  background: #f1f5fb !important;
+  color: var(--ev-navy) !important;
+}
+
+.ev-caixa-modal :is(.ev-caixa-modal-fechar,.ev-caixa-modal-principal,.ev-caixa-modal-secundario):disabled {
+  opacity: .5;
+}
+
+.ev-caixa-modal-tabela {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.ev-caixa-modal-tabela table {
+  width: 100%;
+  min-width: 670px;
+  text-align: left;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .ev-caixa-modal > .ev-caixa-modal-cabecalho,
+  .ev-caixa-modal > .ev-caixa-modal-corpo { padding: 12px !important; }
+}
+
+
+.ev-pin-mascarado { -webkit-text-security: disc; }
+
+.ev-dashboard .ev-header-inner .ev-top-conta-acao,
+.ev-caixa-livre .ev-novo-turno > .ev-pdv-topo-acao {
+  box-sizing: border-box;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 0 0 var(--ev-largura-acao-topo, 148px);
+  inline-size: var(--ev-largura-acao-topo, 148px);
+  block-size: 44px !important;
+  min-height: 44px !important;
+  padding: 0 10px !important;
+  white-space: nowrap;
+  line-height: 1;
+  font-size: 13px !important;
+}
+
+.ev-caixa-livre .ev-novo-turno > .ev-pdv-topo-acao { --ev-largura-acao-topo: 166px; }
+
+.ev-dashboard .ev-header-inner .ev-top-sair,
+.ev-caixa-livre .ev-novo-turno > .ev-novo-sair-topo {
+  background: #b42325 !important;
+  border-color: #e36c6e !important;
+  color: #fff !important;
+}
+
+.ev-dashboard .ev-header-inner .ev-top-sair:hover:not(:disabled),
+.ev-caixa-livre .ev-novo-turno > .ev-novo-sair-topo:hover:not(:disabled) {
+  background: #991c20 !important;
+}
+
+.ev-caixa-livre .ev-novo-turno > .ev-novo-sair-topo kbd {
+  background: #ffffff18;
+  color: #fff;
+  border-color: #ffffff55;
+}
+
+.ev-dashboard :is(.ev-top-conta-acao, .ev-top-notificacoes, .ev-toolbar-scroll, .ev-cadastros-icone) svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.ev-top-notificacoes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ev-dashboard .ev-header-inner .ev-top-notificacoes .ev-top-exit {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ev-dashboard .ev-header-inner .ev-push-status[data-ativo="true"] {
+  background: #135b3b !important;
+  color: #e5ffef !important;
+  border-color: #64c18b !important;
+}
+
+.ev-dashboard .ev-header-inner .ev-push-status[data-ativo="false"] {
+  background: #7d222b !important;
+  color: #fff0f1 !important;
+  border-color: #de7881 !important;
+}
+
+.ev-central-notificacoes-corpo {
+  display: grid;
+  gap: 12px;
+  box-sizing: border-box;
+  width: min(610px, 100%);
+  margin: 0 auto;
+  padding: 20px;
+}
+
+.ev-dashboard .ev-kpis.ev-kpis-real {
+  display: flex !important;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+
+.ev-dashboard .ev-kpis-real > .ev-kpi-action { flex: 0 0 calc((100% - 32px) / 3); }
+@media (max-width: 900px) {
+  .ev-dashboard .ev-kpis-real > .ev-kpi-action { flex-basis: calc((100% - 16px) / 2); }
+}
+@media (max-width: 560px) {
+  .ev-dashboard .ev-kpis-real > .ev-kpi-action { flex-basis: 100%; }
+  .ev-dashboard .ev-header-inner .ev-top-conta-acao { --ev-largura-acao-topo: 126px; }
+  .ev-caixa-livre .ev-novo-turno > .ev-pdv-topo-acao { --ev-largura-acao-topo: 146px; }
+}
+
+
+.ev-push-controle { position: relative; }
+.ev-push-erro {
+  position: absolute;
+  z-index: 20;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-end: 0;
+  width: min(320px, 72vw);
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #e7a8a8;
+  border-radius: 8px;
+  background: #fff1f1;
+  color: #8b2028;
+  box-shadow: 0 8px 20px #10264c25;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: normal;
+}
+@media (max-width: 600px) {
+  .ev-push-erro { position: fixed; inset: 66px 12px auto; width: auto; }
+}
+
+
+.ev-selecao-sair {min-height:42px;border:1px solid #ac2027;border-radius:9px;background:#b4232a;color:#fff;font-weight:700}
+.ev-selecao-sair:hover:not(:disabled) {background:#941d24}
+.ev-selecao-sair:disabled {opacity:.55}
+.ev-bank .ev-bank-fields {grid-template-columns:repeat(auto-fit,minmax(min(100%, 200px),1fr));gap:14px 16px}
+.ev-bank .ev-bank-fields label {min-width:0;font-size:13px;font-weight:650}
+.ev-bank .ev-bank-fields :is(input,select) {display:block;width:100%;min-width:0;box-sizing:border-box}
+.ev-bank-form-acoes,.ev-bank .ev-bank-rodape {display:flex;justify-content:flex-end;gap:8px}
+.ev-bank .ev-bank-rodape {border-top:1px solid #dbe5f2}
+.ev-bank .ev-bank-secundario {background:#f1f5fb;border:1px solid #c9d9ee;color:var(--ev-navy)}
+
+
+.ev-dashboard .ev-cadastros-menu > button + button {border-top:1px solid #e2eaf6}
+.ev-dashboard .ev-cadastros-menu > button {display:flex;align-items:center;gap:12px;min-height:42px}
+.ev-dashboard .ev-atalho-sair {color:#a5212d}
+.ev-dashboard .ev-atalho-sair:is(:hover,:focus-visible) {background:#fff0f0;color:#a5212d}
+.ev-linha-tempo button {justify-self:start;padding:7px 12px;border:1px solid #c9d9ee;border-radius:8px;background:#eef4fc;color:var(--ev-navy)}
+.ev-movimentacoes-filtros {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:12px}
+.ev-movimentacoes-filtros label,.ev-crediario-historico label {display:grid;gap:4px;font-weight:650}
+.ev-crediario-historico label {max-width:220px}
+.ev-movimentacoes-limite {color:#5b718b;font-size:13px}
+.ev-linha-tempo,.ev-crediario-historico ol {list-style:none;margin:12px 0;padding:0 0 0 14px}
+.ev-linha-tempo>li,.ev-crediario-historico li {display:grid;gap:4px;padding:10px 0 10px 14px;border-left:2px solid #bdd2ee}
+.ev-linha-tempo time,.ev-crediario-historico time {color:#526c88;font-size:12px}
+.ev-crediario-historico {border:1px solid #dbe5f2;border-radius:10px;padding:14px}
+.ev-crediario-historico h3,.ev-crediario-historico p {margin:0 0 8px}
+
+.ev-relatorios-gerenciais label{display:grid;gap:5px}
+.ev-relatorios-gerenciais :is(input,select){padding:8px 10px;border:1px solid #cbd8e8;border-radius:7px;background:#fff;color:#10264c}
+.ev-relatorios-gerenciais button{padding:8px 12px;border:1px solid #10264c;border-radius:8px;background:#10264c;color:#fff;font-weight:600;cursor:pointer}
+.ev-relatorios-gerenciais button:disabled{opacity:.55;cursor:not-allowed}
+
+/* Ações que debitam a origem escolhida. */
+button.ev-saida-dinheiro:not(:disabled) {
+  background: #b42318 !important;
+  border-color: #b42318 !important;
+  color: #fff !important;
+}
+button.ev-saida-dinheiro:not(:disabled):hover {
+  background: #912018 !important;
+  border-color: #912018 !important;
+}
+button.ev-saida-dinheiro:disabled {
+  background: #f6dfdc !important;
+  border-color: #f6dfdc !important;
+  color: #74362f !important;
+  opacity: 1;
+}
+button.ev-saida-dinheiro:focus-visible {
+  outline: 2px solid #b42318;
+  outline-offset: 2px;
+}
+
+.ev-operacao-dialog.ev-pagamento-novo footer button.ev-troca-confirmar-saida:not(:disabled){background:#b42318!important;border-color:#b42318!important;color:#fff!important}
+
+.ev-product-actions .ev-product-novo:not(:disabled){background:#087843;color:#fff;border-color:#087843}
+.ev-product-actions .ev-product-editar:not(:disabled){background:#1c4e87;color:#fff;border-color:#1c4e87}
