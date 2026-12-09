@@ -23,7 +23,7 @@ function imprimirTermico(dados:Obj){
  const html=`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>EVOLUX - Resumo de Caixa</title><style>@page{size:80mm auto;margin:2mm}body{font:12px Arial;color:#000;width:76mm;margin:0}h2{text-align:center;margin:4px 0}.linha{display:flex;justify-content:space-between;border-bottom:1px dashed #aaa;padding:4px 0;gap:5px}.linha span:last-child{white-space:nowrap}p{margin:4px 0}.rodape{text-align:center;margin-top:12px}@media screen{body{margin:20px auto;box-shadow:0 0 6px #aaa;padding:10px}}</style></head><body><h2>EVOLUX</h2><p style="text-align:center">${esc(dados.titulo||"RESUMO DE FECHAMENTO")}</p><p style="text-align:center">${esc(dados.situacao||"")}</p><p>Turno: ${esc(dados.numero)}</p><p>Operador: ${esc(dados.operador)}</p><p>Emissão: ${esc(new Date().toLocaleString("pt-BR"))}</p>${dados.aprovador?`<p>Aprovador: ${esc(dados.aprovador)}</p>`:""}${detalhe}${linhas.map(([a,b])=>`<div class="linha"><span>${esc(a)}</span><span>${esc(typeof b==="string"?b:real(b))}</span></div>`).join("")}<p class="rodape">Documento interno de conferência</p><script>window.addEventListener('load',()=>{window.focus();window.print()})<\/script></body></html>`;
  const w=window.open("","_blank","width=430,height=720");if(!w){alert("Permita pop-ups para imprimir");return;}w.document.open();w.document.write(html);w.document.close();
 }
-export default function CaixaGestao({embutido=false}:{embutido?:boolean}){
+export default function CaixaGestao({embutido=false,supervisaoInicial=false}:{embutido?:boolean;supervisaoInicial?:boolean}){
  const [empresa,setEmpresa]=useState("");const [usuario,setUsuario]=useState("");const [papel,setPapel]=useState("");const [turno,setTurno]=useState<Obj|null>(null);const [conf,setConf]=useState<Obj|null>(null);
  const [pendentes,setPendentes]=useState<Obj[]>([]);const [status,setStatus]=useState<Obj|null>(null);const [pareceres,setPareceres]=useState<Record<string,string>>({});const [recontagens,setRecontagens]=useState<Record<string,{dinheiro:string;pix:string;cartao:string}>>({});const [motivo,setMotivo]=useState("");const [historico,setHistorico]=useState<Obj[]>([]);const [aba,setAba]=useState<"atual"|"historico"|"supervisao"|"abertos"|"estornos">("atual");const [fase,setFase]=useState<"contagem"|"resultado">("contagem");
  const [reabrindo,setReabrindo]=useState<Obj|null>(null);const [pinReabertura,setPinReabertura]=useState("");const [motivoReabertura,setMotivoReabertura]=useState("");
@@ -59,7 +59,7 @@ export default function CaixaGestao({embutido=false}:{embutido?:boolean}){
   }
  }catch(x){setPapel("");setAbertos([]);setDetalhe(null);setPendentes([]);setHistorico([]);setErro(x instanceof Error?x.message:"Falha ao consultar o caixa")}finally{setLoading(false)}},[]);
  useEffect(()=>{void carregar("","","")},[carregar]);
- useEffect(()=>{if(papel==="administrador")setAba("abertos")},[papel]);
+ useEffect(()=>{if(papel==="administrador")setAba(supervisaoInicial?"supervisao":"abertos")},[papel,supervisaoInicial]);
  const conhecidos=useRef<Set<string>|null>(null);
  const [novasContagens,setNovasContagens]=useState(0);
  const [erroAuto,setErroAuto]=useState("");

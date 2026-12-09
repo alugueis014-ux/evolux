@@ -34,6 +34,7 @@ const ClientesModal = dynamic(() => import("./ClientesModal"));
 const DespesasModal = dynamic(() => import("./DespesasModal"));
 const UsuariosModal = dynamic(() => import("./UsuariosModal"));
 import CaixaGestao from "./caixa/page";
+import {caixaIndividual} from "@/lib/caixa-individual-client";
 import CompletarCadastro from "../completar-cadastro/page";
 import GradeProduto from "./GradeProduto";
 import MovimentacoesGerais from "./MovimentacoesGerais";
@@ -212,6 +213,9 @@ function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque,onAviso
  <div style={{display:"flex",alignItems:"center",gap:12,border:"1px solid #dbe4f1",borderRadius:12,padding:12}}><span style={{display:"grid",placeItems:"center",width:44,height:44,background:"#F0EBFF",color:"#7654C4",borderRadius:10}}><Icon name="users" size={24}/></span><div style={{flex:1}}><strong>Autorizações remotas</strong><div style={{fontSize:13,color:"#64748b",marginTop:4}}>Solicitações aguardando aprovação</div></div><strong style={{fontSize:20,color:lista.length?"#7654C4":"#64748b"}}>{erro?"—":lista.length}</strong></div>{erro&&<p role="alert" style={{color:"#b91c1c"}}>{erro}</p>}{!lista.length&&!erro&&<p>Nenhuma solicitação pendente.</p>}{lista.map(a=><article key={a.id} style={{border:"1px solid #dbe4f1",borderRadius:9,padding:12,marginBottom:12}}><strong>{a.operacao==="vender_sem_estoque"?"Venda com estoque insuficiente":a.operacao==="apagar_item"?"Excluir produto lançado":a.operacao==="cancelar_venda"?"Cancelar venda":a.operacao==="corrigir_pagamento"?"Alterar pagamento":"Cancelar lançamento"}</strong><p>Operador: {a.operador_id}</p>{a.dados?.motivo&&<><p>Venda: {a.referencia}</p><p>Motivo: {a.dados.motivo}</p></>}{a.dados?.pagamentos?.map((p,i)=><p key={i}>{p.forma} {p.modalidade} {p.bandeira} {p.parcelas?`${p.parcelas}x`:""} — {moeda(p.valor)}</p>)}<p>Validade: {new Date(a.expira_em).toLocaleTimeString("pt-BR")}</p>{(Array.isArray(a.dados?.itens)?a.dados.itens:[]).filter(i=>a.operacao!=="apagar_item"||i.id===a.referencia).map((i,n)=><p key={n}>{i.descricao} — {i.quantidade} × {moeda(i.preco)}{a.operacao==="vender_sem_estoque"?` · Estoque: ${i.estoque}`:""}</p>)}<div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>{(["recusar","aprovar"] as const).map(d=><button key={d} disabled={ocupado} onClick={()=>void decidir(a.id,d)} style={{background:d==="aprovar"?"#15803d":"#b91c1c",color:"white",border:0,borderRadius:7,padding:"10px 16px",cursor:ocupado?"not-allowed":"pointer"}}>{d==="aprovar"?"Autorizar":"Recusar"}</button>)}</div></article>)}<div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,borderTop:"1px solid #e2e8f0",paddingTop:12}}><span style={{fontSize:13,color:"#64748b"}}>Atualização automática</span><button type="button" onClick={()=>setAberta(false)} style={{background:"#10264C",color:"white",border:0,borderRadius:8,padding:"10px 18px",cursor:"pointer"}}>Fechar</button></div></div></section></div>}</>;
 }
 
+type MenuPrincipal="Cadastros"|"Caixa"|"Estoque"|"Financeiro"|"Gestão"|"Notas fiscais"|"Vendas";
+type OpcaoMenu=readonly [titulo:string,icone:IconName,abrir:()=>void];
+
 export default function Dashboard() {
   const [vendasLancamento,setVendasLancamento]=useState("");
   const router = useRouter();
@@ -221,8 +225,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
-  const [menuSuperior,setMenuSuperior]=useState<"Cadastros"|"Lançamentos"|"Relatórios"|"Estoque"|null>(null);
-  const cadastrosMenuAberto = menuSuperior === "Cadastros";
+  const [menuSuperior,setMenuSuperior]=useState<MenuPrincipal|null>(null);
   const [relatorioAberto,setRelatorioAberto]=useState("");
   const [contasAba,setContasAba]=useState<"pagar"|"receber"|null>(null);
   const [relatorioDados,setRelatorioDados]=useState<Record<string,unknown>[]>([]);
@@ -260,6 +263,9 @@ export default function Dashboard() {
   const [pagamentosAberto, setPagamentosAberto] = useState(false);
   const [clientesAberto,setClientesAberto] = useState(false);
   const [caixaAberto,setCaixaAberto] = useState(false);
+  const [caixaNaSupervisao,setCaixaNaSupervisao]=useState(false);
+  const [fechamentosPendentes,setFechamentosPendentes]=useState<number|null>(null);
+  const [crediarioSoVencidos,setCrediarioSoVencidos]=useState(false);
   const [empresaAberta,setEmpresaAberta] = useState(false);
   const [fornecedoresAberto, setFornecedoresAberto] = useState(false);
   const [despesasAberto, setDespesasAberto] = useState(false);
@@ -272,6 +278,23 @@ export default function Dashboard() {
    const alternarOrdenacao = (campo: "codigo" | "codigo_barras" | "descricao" | "preco_custo" | "preco_venda" | "estoque_atual") => setOrdenacaoProdutos(atual => atual?.campo === campo ? {campo, direcao: atual.direcao === "asc" ? "desc" : "asc"} : {campo, direcao: "asc"});
    const tituloOrdenavel = (campo: "codigo" | "codigo_barras" | "descricao" | "preco_custo" | "preco_venda" | "estoque_atual", titulo: string) => <button type="button" className="ev-ean-sort" onClick={() => alternarOrdenacao(campo)} title={`Ordenar por ${titulo}`} aria-label={`Ordenar por ${titulo}${ordenacaoProdutos?.campo === campo ? `, ordem ${ordenacaoProdutos.direcao === "asc" ? "crescente" : "decrescente"}` : ""}`}>{titulo} <span aria-hidden="true">{ordenacaoProdutos?.campo === campo ? (ordenacaoProdutos.direcao === "asc" ? "↑" : "↓") : "↕"}</span></button>;
   const [empresaId, setEmpresaId] = useState("");
+  useEffect(()=>{
+    if(!empresaId)return;
+    let ativo=true,consultando=false;
+    async function atualizarPendencias(){
+      if(consultando||document.visibilityState!=="visible")return;
+      consultando=true;
+      try {
+        const r=await caixaIndividual("pendentes");
+        if(ativo)setFechamentosPendentes(Array.isArray(r.pendentes)?r.pendentes.length:null);
+      }catch{if(ativo)setFechamentosPendentes(null);}
+      finally{consultando=false;}
+    }
+    void atualizarPendencias();
+    const timer=window.setInterval(atualizarPendencias,30000);
+    window.addEventListener("focus",atualizarPendencias);
+    return()=>{ativo=false;window.clearInterval(timer);window.removeEventListener("focus",atualizarPendencias);};
+  },[empresaId,caixaAberto]);
   useEffect(()=>{
     if(!empresaId)return;
     let ativo=true;
@@ -350,20 +373,11 @@ export default function Dashboard() {
     else if (tipo === "despesas") setDespesasAberto(true);
     else if (tipo === "usuarios") setUsuariosAberto(true);
     else if (tipo === "empresa") setEmpresaAberta(true);
-    else if (tipo === "caixa") setCaixaAberto(true);
+    else if (tipo === "caixa") {setCaixaNaSupervisao(false);setCaixaAberto(true);}
     else if (tipo === "notas") setMenuNotasAberto(true);
     else if (tipo === "xml") setImportacaoXmlAberta(true);
     else if (tipo === "entradas") setNotasEntradaAbertas(true);
   }
-  function abrirCadastroMenu(acao: string) {
-    setMenuSuperior(null);
-    if(acao==="unidades"){setUnidadesAbertas(true);return;}
-    if(acao==="backup"){setBackupAberto(true);return;}
-    if(acao==="bancos"){setBancosCadastro(true);setBancosAberto(true);return;}
-    if (acao === "produtos" || acao === "clientes" || acao === "fornecedores" || acao === "empresa" || acao === "despesas" || acao === "usuarios" || acao === "pagamentos" || acao === "taxas_cartoes") abrirJanela(acao === "taxas_cartoes" ? "pagamentos" : acao);
-    else { setMenuSuperior(null); setAviso("Funcionalidade ainda em desenvolvimento."); }
-  }
-
   const [arquivoBackup,setArquivoBackup]=useState<File|null>(null);
   const [previaBackup,setPreviaBackup]=useState<Record<string,{novos:number;existentes:number}>|null>(null);
   async function importarBackup(aplicar:boolean){
@@ -390,7 +404,7 @@ export default function Dashboard() {
     finally{setBackupOcupado(false);}
   }
   async function abrirRelatorio(tipo:string){
-    setMenuSuperior(null);if(tipo==="pendentes"){setBoletosAberto("alertas");return;}setRelatorioAberto(tipo);if(tipo==="financeiros"||tipo==="movimentacoes"||tipo==="vendas"||tipo==="acessos"||tipo.startsWith("gerencial:"))return;setRelatorioDados([]);setRelatorioErro("");setRelatorioCarregando(true);
+    setMenuSuperior(null);if(tipo==="pendentes"){setBoletosAberto("alertas");return;}setRelatorioAberto(tipo);if(tipo==="consulta-saldos"||tipo==="conciliacao-caixa"||tipo==="movimentacoes"||tipo==="vendas"||tipo==="acessos"||tipo.startsWith("gerencial:"))return;setRelatorioDados([]);setRelatorioErro("");setRelatorioCarregando(true);
     try{
       if(!supabase)throw new Error("Conexão indisponível.");
       const {data:{session}}=await supabase.auth.getSession();
@@ -400,13 +414,6 @@ export default function Dashboard() {
       setRelatorioDados(d.registros||[]);
     }catch(e){setRelatorioErro(e instanceof Error?e.message:"Erro na consulta.");}
     finally{setRelatorioCarregando(false);}
-  }
-  function abrirLancamento(tipo:string){
-    setMenuSuperior(null);
-    if(tipo==="contas"){setContasAba("pagar");return;}
-    if(tipo==="movimentacao"){abrirJanela("caixa");return;}
-    if(tipo==="segunda_via"){setVendasLancamento("segunda_via");return;}
-    if(tipo==="cancelamento"){setVendasLancamento("cancelamento");return;}
   }
   useEffect(()=>{
     if(!supabase||!empresaId)return;
@@ -729,6 +736,62 @@ export default function Dashboard() {
     window.location.replace("/selecionar-usuario");
   }
 
+  const menusPrincipais:ReadonlyArray<readonly [MenuPrincipal,readonly OpcaoMenu[]]>=[
+    ["Cadastros",[
+      ["Clientes","users",()=>abrirJanela("clientes")],
+      ["Fornecedores","truck",()=>abrirJanela("fornecedores")],
+      ["Produtos","box",()=>abrirJanela("produtos")],
+      ["Unidades de medida","box",()=>setUnidadesAbertas(true)],
+    ]],
+    ["Caixa",[
+      ["Abertura e fechamento","cash",()=>abrirJanela("caixa")],
+      ["Livro de Caixa","book",()=>abrirJanela("livro")],
+    ]],
+    ["Estoque",[
+      ["Consulta de estoque","box",()=>abrirJanela("produtos")],
+      ["Controle de validade","bell",()=>{setRelatorioAberto("validade");void atualizarEstoque();}],
+      ["Produtos mais vendidos","cart",()=>void abrirRelatorio("gerencial:ranking")],
+      ["Produtos menos vendidos","box",()=>void abrirRelatorio("gerencial:menos")],
+      ["Produtos sem movimentação","box",()=>void abrirRelatorio("gerencial:parados")],
+      ["Relatórios de estoque","file",()=>void abrirRelatorio("gerencial:negativo")],
+      ["Reposição de mercadorias","truck",()=>{setRelatorioAberto("reposicao");void atualizarEstoque();}],
+    ]],
+    ["Financeiro",[
+      ["Conciliação - Movimentação de caixa","wallet",()=>void abrirRelatorio("conciliacao-caixa")],
+      ["Balanço e balancete","book",()=>void abrirRelatorio("balancete")],
+      ["Bancos e contas bancárias","wallet",()=>{setBancosCadastro(true);setBancosAberto(true);}],
+      ["Categorias de despesas","file",()=>abrirJanela("despesas")],
+      ["Consulta de saldos","wallet",()=>void abrirRelatorio("consulta-saldos")],
+      ["Contas a pagar e a receber","file",()=>setContasAba("pagar")],
+      ["Formas e taxas de pagamento","wallet",()=>abrirJanela("pagamentos")],
+      ["Pagamentos pendentes","bell",()=>setBoletosAberto("alertas")],
+      ["Receitas","wallet",()=>setReceitasAberto(true)],
+      ["Relatório de taxas de cartões","file",()=>void abrirRelatorio("gerencial:taxas")],
+    ]],
+    ["Gestão",[
+      ["Backup de cadastros","cloud",()=>setBackupAberto(true)],
+      ["Dados da empresa","home",()=>abrirJanela("empresa")],
+      ["Histórico de acessos","users",()=>void abrirRelatorio("acessos")],
+      ["Informações gerais","file",()=>void abrirRelatorio("informacoes")],
+      ["Movimentação da empresa","cash",()=>void abrirRelatorio("movimentacoes")],
+      ["Usuários","users",()=>abrirJanela("usuarios")],
+    ]],
+    ["Notas fiscais",[
+      ["Consultar notas de entrada","file",()=>abrirJanela("entradas")],
+      ["Importar XML de entrada","file",()=>abrirJanela("xml")],
+    ]],
+    ["Vendas",[
+      ["Cancelar venda","logout",()=>setVendasLancamento("cancelamento")],
+      ["Dias com mais vendas","cart",()=>void abrirRelatorio("gerencial:dias")],
+      ["Imprimir segunda via","file",()=>setVendasLancamento("segunda_via")],
+      ["Relatório geral de vendas","file",()=>void abrirRelatorio("vendas")],
+      ["Vendas do dia","cart",()=>setRelatorioAberto("dia")],
+      ["Vendas por período","cart",()=>void abrirRelatorio("gerencial:periodo")],
+      ["Vender no PDV","cart",()=>router.push("/pdv")],
+      ["Vendedores com mais vendas","users",()=>void abrirRelatorio("gerencial:vendedores")],
+    ]],
+  ];
+
   return <main className="ev-dashboard">
     <header className="ev-header">
       <div className="ev-header-inner">
@@ -741,31 +804,19 @@ export default function Dashboard() {
       </div>
     </header>
     <nav className="ev-tabs" aria-label="Menu superior">
-      <div className="ev-cadastros-anchor">
-        <button type="button" className={cadastrosMenuAberto?"active":""} aria-expanded={cadastrosMenuAberto} aria-haspopup="menu" onClick={()=>{setAviso("");setMenuSuperior(v=>v==="Cadastros"?null:"Cadastros")}}>Cadastros <span aria-hidden="true">▾</span></button>
-        {cadastrosMenuAberto&&<div className="ev-cadastros-menu" role="menu" aria-label="Cadastros">
-          {([["unidades","Unidades de medida","box"],["usuarios","Usuários","users"],["clientes","Clientes","users"],["despesas","Categorias de despesas","file"],["backup","Backup de cadastros","cloud"],["bancos","Bancos e contas bancárias","wallet"],["fornecedores","Fornecedores","truck"],["pagamentos","Formas de pagamento","wallet"],["taxas_cartoes","Taxas de cartões","wallet"],["empresa","Empresa","home"],["produtos","Produtos","box"]] as const).slice().sort((a,b)=>a[1].localeCompare(b[1],"pt-BR")).map(([acao,titulo,icone])=><button key={acao} type="button" role="menuitem" onClick={()=>abrirCadastroMenu(acao)}><span className="ev-cadastros-icone" aria-hidden="true"><Icon name={icone} size={19}/></span><span>{titulo}</span></button>)}
-        </div>}
-      </div>
-      <div className="ev-cadastros-anchor">
-        <button type="button" className={menuSuperior==="Estoque"?"active":""} aria-expanded={menuSuperior==="Estoque"} aria-haspopup="menu" onClick={()=>setMenuSuperior(v=>v==="Estoque"?null:"Estoque")}>Estoque ▾</button>
-        {menuSuperior==="Estoque"&&<div className="ev-cadastros-menu" role="menu" aria-label="Estoque">
-          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("");abrirJanela("produtos");}}><span className="ev-cadastros-icone"><Icon name="box" size={19}/></span><span>Consulta de estoque</span></button>
-          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("validade");void atualizarEstoque();}}><span className="ev-cadastros-icone"><Icon name="bell" size={19}/></span><span>Controle de validade</span></button>
-          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("gerencial:negativo");}}><span className="ev-cadastros-icone"><Icon name="file" size={19}/></span><span>Relatórios de estoque</span></button>
-          <button type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);setRelatorioAberto("reposicao");void atualizarEstoque();}}><span className="ev-cadastros-icone"><Icon name="cart" size={19}/></span><span>Reposição de mercadorias</span></button>
-        </div>}
-      </div>
-      {(["Lançamentos","Relatórios"] as const).map(item=><div key={item} className="ev-cadastros-anchor">
-        <button type="button" className={menuSuperior===item?"active":""} aria-expanded={menuSuperior===item} aria-haspopup="menu" onClick={()=>{setMenuSuperior(v=>v===item?null:item)}}>{item} ▾</button>
-        {menuSuperior===item&&<div className="ev-cadastros-menu" role="menu">
-          {item==="Lançamentos"?<>
-            {([["cancelamento","Cancelar venda","logout"],["contas","Contas a pagar e a receber","wallet"],["segunda_via","Imprimir 2ª via","file"],["movimentacao","Movimentação de caixa","cash"]] as const).slice().sort((a,b)=>a[1].localeCompare(b[1],"pt-BR")).map(([acao,titulo,icone])=><button key={acao} type="button" role="menuitem" onClick={()=>abrirLancamento(acao)}><span className="ev-cadastros-icone"><Icon name={icone} size={19}/></span><span>{titulo}</span></button>)}
-          </>:<>
-            {([["balancete","Balanço e balancete","book"],["acessos","Histórico de acessos","users"],["informacoes","Informações gerais","file"],["movimentacoes","Movimentações gerais","cash"],["gerencial:dias","Dias com mais vendas","cart"],["gerencial:ranking","Produtos mais vendidos","box"],["gerencial:menos","Produtos menos vendidos","box"],["gerencial:parados","Produtos sem movimentação","box"],["gerencial:vendedores","Vendedores com mais vendas","users"],["pendentes","Pagamentos pendentes","wallet"],["financeiros","Relatórios financeiros","cash"],["vendas","Relatório de vendas","cart"],["gerencial:periodo","Vendas por período","cart"]] as const).slice().sort((a,b)=>a[1].localeCompare(b[1],"pt-BR")).map(([tipo,titulo,icone])=><button key={tipo} type="button" role="menuitem" onClick={()=>void abrirRelatorio(tipo)}><span className="ev-cadastros-icone"><Icon name={icone} size={19}/></span><span>{titulo}</span></button>)}
-          </>}
-        </div>}
-      </div>)}
+      {menusPrincipais.map(([nome,opcoes])=>{
+        const aberto=menuSuperior===nome;
+        return <div key={nome} className="ev-cadastros-anchor">
+          <button type="button" className={aberto?"active":""} aria-expanded={aberto} aria-haspopup="menu" onClick={()=>{setAviso("");setMenuSuperior(aberto?null:nome);}}>{nome} <span aria-hidden="true">▾</span></button>
+          {aberto&&<div className="ev-cadastros-menu" role="menu" aria-label={nome}>
+            {[...opcoes].sort(([a],[b])=>a.localeCompare(b,"pt-BR")).map(([titulo,icone,abrir])=>
+              <button key={titulo} type="button" role="menuitem" onClick={()=>{setMenuSuperior(null);abrir();}}>
+                <span className="ev-cadastros-icone" aria-hidden="true"><Icon name={icone} size={19}/></span><span>{titulo}</span>
+              </button>
+            )}
+          </div>}
+        </div>;
+      })}
       <div className="ev-cadastros-anchor" style={{marginLeft:"auto",padding:"6px 16px",display:"flex",alignItems:"center"}}><button type="button" style={{display:"inline-flex",alignItems:"center",justifyContent:"center",gap:8,background:"#102653",color:"#fff",border:"1px solid #102653",borderRadius:8,padding:"10px 16px",height:"auto",minHeight:38,cursor:"pointer",whiteSpace:"nowrap",fontWeight:600}} onClick={()=>{setMenuSuperior(null);setRelatorioAberto("vendas-rapido");}}><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 17v-3m4 3v-6m4 6v-4"/></svg>Relatório de Vendas</button></div>
     </nav>
     <div className="ev-toolbar" role="navigation" aria-label="Acesso rápido">
@@ -798,6 +849,17 @@ export default function Dashboard() {
           else if(tipo==="Financeiro")setBoletosAberto("todos");
           else setRelatorioAberto("vendas-rapido");
         }}/>}
+        <section className="ev-card" aria-labelledby="ev-pendencias-titulo" style={{marginBottom:16}}>
+          <h2 id="ev-pendencias-titulo"><Icon name="bell" size={22}/> Painel de pendências</h2>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,200px),1fr))",gap:10}}>
+            {[
+              {nome:"Boletos vencidos e próximos",valor:kpis?.alertas,abrir:()=>setBoletosAberto("alertas")},
+              {nome:"Crediário vencido",valor:resumoCrediario?moeda(resumoCrediario.vencido):null,abrir:()=>{setClienteCrediario(null);setCrediarioSoVencidos(true);setCrediarioAberto(true);}},
+              {nome:"Fechamentos para aprovar",valor:fechamentosPendentes,abrir:()=>{setCaixaNaSupervisao(true);setCaixaAberto(true);}},
+              {nome:"Lotes vencidos ou a vencer",valor:estoqueErro?null:validadeAlertas,abrir:()=>{setRelatorioAberto("validade");void atualizarEstoque();}}
+            ].map(({nome,valor,abrir})=><button type="button" key={nome} onClick={abrir} style={{display:"grid",gap:6,textAlign:"left",padding:12,border:"1px solid #d5e2f2",borderRadius:10,background:"#f5f8fd",color:"#102653",cursor:"pointer"}}><span>{nome}</span><strong>{valor??"—"}</strong></button>)}
+          </div>
+        </section>
         <div className="ev-bottom-grid"><article className="ev-card"><h2><Icon name="layers" size={22}/> Vendas recentes</h2><div className="ev-table"><div className="ev-table-head"><span>Data</span><span>Descrição</span><span>Valor</span></div>{kpis?.recentes.length?kpis.recentes.map(v=><div className="ev-recent-row" key={v.id}><span>{new Date(v.criada_em).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"})}</span><span>Venda nº {v.numero}</span><span>{moeda(v.total)}</span></div>):<div className="ev-empty">{kpis?"Nenhuma venda concluída.":"Aguardando consulta."}</div>}</div></article><article className="ev-card"><h2><Icon name="bell" size={22}/> Avisos e pendências</h2><div className="ev-alert-body ev-alert-real">{pendente&&<Link href="/completar-cadastro">Completar cadastro da empresa →</Link>}<button type="button" onClick={()=>setBoletosAberto("alertas")}>{kpis?.alertas==null?"Consultar alertas de vencimento":`${kpis.alertas} boleto(s) vencidos ou a vencer em até 3 dias`} →</button><button type="button" onClick={()=>abrirJanela("caixa")}>Consultar conferências de caixa →</button>{empresaId&&<RecuperacoesPainel empresaId={empresaId}/>}</div></article></div>
       </>}
     </section>
@@ -806,23 +868,16 @@ export default function Dashboard() {
     {relatorioAberto==="dia"&&<VendasDia fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
     {(relatorioAberto==="vendas"||relatorioAberto==="vendas-rapido")&&<RelatorioVendas rapido={relatorioAberto==="vendas-rapido"} fechar={()=>setRelatorioAberto("")} token={async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;}}/>}
     {relatorioAberto==="acessos"&&<HistoricoAcessos fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
-    {relatorioAberto&&relatorioAberto!=="movimentacoes"&&relatorioAberto!=="financeiros"&&!relatorioAberto.startsWith("gerencial:")&&relatorioAberto!=="dia"&&relatorioAberto!=="vendas"&&relatorioAberto!=="vendas-rapido"&&relatorioAberto!=="acessos"&&relatorioAberto!=="estoque"&&relatorioAberto!=="reposicao"&&relatorioAberto!=="validade"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><div style={{display:"flex",gap:8}}><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
+    {relatorioAberto==="conciliacao-caixa"&&<Bancos conciliacao fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
+    {relatorioAberto==="consulta-saldos"&&<Bancos consulta fechar={()=>setRelatorioAberto("")} token={tokenGestao}/>}
+    {relatorioAberto&&relatorioAberto!=="consulta-saldos"&&relatorioAberto!=="conciliacao-caixa"&&relatorioAberto!=="movimentacoes"&&!relatorioAberto.startsWith("gerencial:")&&relatorioAberto!=="dia"&&relatorioAberto!=="vendas"&&relatorioAberto!=="vendas-rapido"&&relatorioAberto!=="acessos"&&relatorioAberto!=="estoque"&&relatorioAberto!=="reposicao"&&relatorioAberto!=="validade"&&<div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setRelatorioAberto("")}}><section className="ev-product-window" style={{maxWidth:900,width:"95%",background:"#fff",borderRadius:14,overflow:"hidden"}} role="dialog" aria-modal="true"><div className="ev-product-heading"><h2>{({vendas:"Relatório geral de movimentação em vendas",pendentes:"Pagamentos pendentes da empresa",balancete:"Balanço e balancete financeiro",acessos:"Histórico de acesso ao sistema",informacoes:"Informações gerais"} as Record<string,string>)[relatorioAberto]}</h2><div style={{display:"flex",gap:8}}><button onClick={()=>setRelatorioAberto("")} aria-label="Fechar">×</button></div></div><div style={{padding:20,maxHeight:"65vh",overflow:"auto"}}>{relatorioAberto==="balancete"&&<p style={{color:"#9a3412",fontSize:13}}>Demonstrativo gerencial simplificado. Não substitui balanço patrimonial ou balancete contábil.</p>}{relatorioCarregando?<p>Carregando...</p>:relatorioErro?<p role="alert">{relatorioErro}</p>:relatorioDados.length?<table style={{width:"100%",fontSize:13}}><thead><tr>{Object.keys(relatorioDados[0]).map(k=><th key={k} style={{textAlign:"left",padding:8}}>{k}</th>)}</tr></thead><tbody>{relatorioDados.map((r,i)=><tr key={i}>{Object.values(r).map((v,j)=><td key={j} style={{padding:8,borderBottom:"1px solid #ddd"}}>{String(v??"—")}</td>)}</tr>)}</tbody></table>:<p>Nenhum registro encontrado.</p>}</div></section></div>}
         {pagamentosAberto && <FormasPagamentoModal onClose={() => setPagamentosAberto(false)} />}
     {vendasLancamento&&<VendasLancamento modo={vendasLancamento} fechar={()=>setVendasLancamento("")} token={tokenGestao} empresaId={empresaId||""}/>}
-    {relatorioAberto==="financeiros"&&<div className="ev-product-overlay"><section className="ev-product-window ev-financeiro-menu" role="dialog" aria-modal="true" aria-label="Relatórios financeiros">
-      <div className="ev-product-heading"><h2>Relatórios financeiros</h2><button aria-label="Fechar" onClick={()=>setRelatorioAberto("")}>×</button></div>
-      <div className="ev-financeiro-opcoes">
-        <button onClick={()=>void abrirRelatorio("balancete")}>Balanço e balancete</button>
-        <button onClick={()=>{setRelatorioAberto("");abrirJanela("livro");}}>Livro de Caixa</button>
-        <button onClick={()=>{setRelatorioAberto("");setBancosCadastro(false);setBancosAberto(true);}}>Saldos bancários</button>
-        <button onClick={()=>void abrirRelatorio("gerencial:taxas")}>Taxas de cartões</button>
-      </div>
-    </section></div>}
     {contasAba==="pagar"&&<Boletos fechar={()=>setContasAba(null)} token={tokenGestao} abas={<AbasContas ativa={contasAba} selecionar={setContasAba}/>}/>}
     {contasAba==="receber"&&<Crediario fechar={()=>setContasAba(null)} token={tokenGestao} abas={<AbasContas ativa={contasAba} selecionar={setContasAba}/>}/>}
     {unidadesAbertas&&empresaId&&<UnidadesMedida empresaId={empresaId} fechar={()=>setUnidadesAbertas(false)} token={tokenGestao}/>}
     {bancosAberto&&<Bancos fechar={()=>setBancosAberto(false)} token={tokenGestao} cadastro={bancosCadastro}/>}
-    {crediarioAberto&&<Crediario fechar={()=>{setCrediarioAberto(false);setClienteCrediario(null);}} token={tokenGestao} cliente={clienteCrediario}/>}
+    {crediarioAberto&&<Crediario fechar={()=>{setCrediarioAberto(false);setClienteCrediario(null);setCrediarioSoVencidos(false);}} token={tokenGestao} cliente={clienteCrediario} vencidosInicial={crediarioSoVencidos}/>}
     {receitasAberto&&<Receitas fechar={()=>setReceitasAberto(false)} token={tokenGestao}/>}
     {boletosAberto&&<Boletos fechar={()=>setBoletosAberto("")} token={tokenGestao} alertas={boletosAberto==="alertas"}/>}
     {backupAberto && <div className="ev-product-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!backupOcupado)setBackupAberto(false)}}><section className="ev-backup-compact" role="dialog" aria-modal="true" aria-labelledby="ev-backup-title" style={{width:"min(740px,100%)",maxHeight:"90vh",overflowY:"auto",background:"#fff",borderRadius:16,boxShadow:"0 22px 65px #05143038",color:"#112c54"}}>
@@ -841,7 +896,7 @@ export default function Dashboard() {
     {caixaAberto && <div className="ev-product-overlay ev-caixa-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setCaixaAberto(false)}}>
       <section className="ev-caixa-window" role="dialog" aria-modal="true" aria-labelledby="ev-caixa-title">
         <div className="ev-product-heading ev-caixa-heading"><div><h2 id="ev-caixa-title"><Icon name="cash" size={24}/> Gestão de Caixa — Abertura e Fechamento</h2><p>Confira o turno, registre a contagem e consulte fechamentos anteriores.</p></div><button type="button" className="ev-product-close" onClick={()=>setCaixaAberto(false)} aria-label="Fechar janela de caixa">×</button></div>
-        <div className="ev-caixa-window-body"><CaixaGestao embutido /></div>
+        <div className="ev-caixa-window-body"><CaixaGestao embutido supervisaoInicial={caixaNaSupervisao} /></div>
         <div className="ev-product-actions ev-caixa-footer"><span className="ev-form-hint">Fechar esta janela não encerra o turno.</span><button type="button" className="ev-product-dismiss" onClick={()=>setCaixaAberto(false)}>Fechar (Esc)</button></div>
       </section>
     </div>}
@@ -926,7 +981,9 @@ export default function Dashboard() {
       .ev-kpis.ev-kpis-real{grid-template-columns:repeat(3,minmax(0,1fr))}.ev-kpi-action{display:flex;align-items:center;text-align:left;gap:14px;background:#fff;border:1px solid #dbe4f1;border-radius:14px;padding:18px;min-height:110px;color:#10234b;cursor:pointer;min-width:0}.ev-kpi-action>div{display:grid;gap:6px;min-width:0}.ev-kpi-action div>span{font-size:14px;font-weight:700}.ev-kpi-action:hover{border-color:#1765d5;background:#f8fbff}.ev-kpi-action:focus-visible{outline:2px solid #1765d5}.ev-kpi-action strong{overflow-wrap:anywhere}.ev-recent-row{display:grid;grid-template-columns:1fr 3fr 1fr;gap:10px;padding:12px 13px;border-top:1px solid #e0e7f0;font-size:13px}.ev-recent-row span:last-child{text-align:right;white-space:nowrap}.ev-alert-real{display:grid;gap:10px;padding-top:14px}.ev-alert-real>button{border:1px solid #dbe4f1;background:#f7faff;color:#10234b;border-radius:8px;padding:12px;text-align:left;cursor:pointer}.ev-alert-real>button:hover{border-color:#1765d5}@media(max-width:1100px){.ev-kpis.ev-kpis-real{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.ev-kpis.ev-kpis-real{grid-template-columns:1fr}}
       .ev-toolbar-hotkey{font-size:10px;color:#3865a1;background:#edf4ff;border-radius:5px;padding:2px 6px;line-height:1.2}.ev-toolbar-scroll button:hover .ev-toolbar-hotkey{background:#dcecff}
       .ev-caixa-overlay{z-index:1005}.ev-caixa-window{width:min(1020px,100%);height:min(790px,calc(100dvh - 36px));display:flex;flex-direction:column;background:#fff;border-radius:15px;overflow:hidden;box-shadow:0 30px 80px #06152c66}.ev-caixa-heading{flex-shrink:0;background:#fff}.ev-caixa-window-body{flex:1;min-height:0;overflow-y:auto;background:#f7f9fd}.ev-caixa-footer{flex-shrink:0;background:white}.ev-caixa-window button{cursor:pointer}.ev-caixa-window button:disabled{cursor:not-allowed}@media(max-width:650px){.ev-caixa-window{height:calc(100dvh - 16px)}.ev-caixa-heading h2{font-size:17px}}
-      .ev-tabs{overflow:visible!important;position:relative;z-index:1100}.ev-cadastros-anchor{position:relative;flex:0 0 auto}.ev-cadastros-menu{position:absolute;top:100%;left:0;z-index:1200;width:min(390px,calc(100vw - 20px));background:#fff;border:1px solid #cbd8e8;border-radius:0 0 12px 12px;box-shadow:0 18px 45px #071c3c36;padding:7px;display:flex;flex-direction:column}.ev-tabs .ev-cadastros-menu button{border:0!important;background:#fff!important;color:#1c3658!important;display:flex;align-items:center;gap:12px;width:100%;text-align:left;white-space:normal;padding:12px 11px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer}.ev-tabs .ev-cadastros-menu button:hover,.ev-tabs .ev-cadastros-menu button:focus-visible{background:#eaf2ff!important;color:#0b2454!important}.ev-cadastros-icone{width:24px;color:#1d518f;font-size:19px;text-align:center;flex-shrink:0}.ev-cadastros-menu small{font-size:10px;color:#8291a5;margin-left:auto;white-space:nowrap}@media(max-width:580px){.ev-cadastros-menu small{display:none}}
+      .ev-tabs{overflow:visible!important;flex-wrap:wrap;position:relative;z-index:1100}
+      .ev-tabs .ev-cadastros-menu{max-height:65dvh;overflow:auto}
+      @media(max-width:1100px){.ev-tabs .ev-cadastros-anchor{position:static}.ev-tabs .ev-cadastros-menu{left:8px;right:8px;width:auto}}.ev-cadastros-anchor{position:relative;flex:0 0 auto}.ev-cadastros-menu{position:absolute;top:100%;left:0;z-index:1200;width:min(390px,calc(100vw - 20px));background:#fff;border:1px solid #cbd8e8;border-radius:0 0 12px 12px;box-shadow:0 18px 45px #071c3c36;padding:7px;display:flex;flex-direction:column}.ev-tabs .ev-cadastros-menu button{border:0!important;background:#fff!important;color:#1c3658!important;display:flex;align-items:center;gap:12px;width:100%;text-align:left;white-space:normal;padding:12px 11px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer}.ev-tabs .ev-cadastros-menu button:hover,.ev-tabs .ev-cadastros-menu button:focus-visible{background:#eaf2ff!important;color:#0b2454!important}.ev-cadastros-icone{width:24px;color:#1d518f;font-size:19px;text-align:center;flex-shrink:0}.ev-cadastros-menu small{font-size:10px;color:#8291a5;margin-left:auto;white-space:nowrap}@media(max-width:580px){.ev-cadastros-menu small{display:none}}
        .ev-product-count{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:0 22px 10px;padding:9px 13px;border:1px solid #dce5f0;border-radius:9px;background:#f6f9fe;color:#344761;font-size:12px;font-weight:600}.ev-product-count strong{color:#0b2454;font-size:14px;font-variant-numeric:tabular-nums}
       .ev-product-form-tabs{display:flex;gap:8px;padding:12px 22px 0;border-bottom:1px solid #e0e7f0}.ev-product-form-tabs button{border:0;background:transparent;padding:10px 14px;border-bottom:3px solid transparent;color:#344761;cursor:pointer;font-weight:700}.ev-product-form-tabs button.active{border-color:#1765d5;color:#0b2454}.ev-grade-notice{background:#eff5fd;border-radius:8px;padding:18px;line-height:1.7;font-size:13px;color:#344761}
       .ev-grade-modal{width:min(960px,100%)}.ev-grade-modal .ev-product-form-tabs{flex-wrap:wrap}

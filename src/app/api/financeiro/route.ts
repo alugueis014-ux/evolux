@@ -64,12 +64,18 @@ export async function GET(req:NextRequest){
  try{
  const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida.'},{status:401,headers});
  const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito.'},{status:403,headers});
- const mes=req.nextUrl.searchParams.get('mes')||'';if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes))return NextResponse.json({error:'Mês inválido.'},{status:400,headers});
- const [ano,m]=mes.split('-').map(Number);const inicio=new Date(`${mes}-01T00:00:00-03:00`),fim=new Date(Date.UTC(ano,m,1,3));
+ const dinheiroAte=req.nextUrl.searchParams.get('dinheiroAte');
+ const mes=req.nextUrl.searchParams.get('mes')||'';
+ const ate=dinheiroAte?new Date(dinheiroAte+'T00:00:00-03:00'):null;
+ if(dinheiroAte!==null&&(!ate||!/^\d{4}-\d{2}-\d{2}$/.test(dinheiroAte)||!Number.isFinite(+ate)||ate.toISOString().slice(0,10)!==dinheiroAte))
+  return NextResponse.json({error:'Data inválida.'},{status:400,headers});
+ if(!ate&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes))return NextResponse.json({error:'Mês inválido.'},{status:400,headers});
+ const [ano,m]=mes.split('-').map(Number);
+ const inicio=new Date(`${mes}-01T00:00:00-03:00`),fim=ate?new Date(+ate+86400000):new Date(Date.UTC(ano,m,1,3));
  const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;if(!url||!key)throw Error('Configuração ausente');
  const db=createClient(url,key,{global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
  const turnos=[];
- for(let o=0;;o+=200){const r=await c.admin.from('caixa_turnos').select('id,numero,funcionario_id,aberto_em,fechado_em').eq('empresa_id',f.empresaId).eq('situacao','fechado').gte('aberto_em',inicio.toISOString()).lt('aberto_em',fim.toISOString()).order('aberto_em').order('id').range(o,o+199);if(r.error)throw r.error;turnos.push(...r.data);if(r.data.length<200)break;}
+ for(let o=0;;o+=200){const q=c.admin.from('caixa_turnos').select('id,numero,funcionario_id,aberto_em,fechado_em').eq('empresa_id',f.empresaId).eq('situacao','fechado');const r=await (ate?q.lt('fechado_em',fim.toISOString()):q.gte('aberto_em',inicio.toISOString()).lt('aberto_em',fim.toISOString())).order('aberto_em').order('id').range(o,o+199);if(r.error)throw r.error;turnos.push(...r.data);if(r.data.length<200)break;}
  const fechamentos=[], pendencias:string[]=[];
  const pendenciasCartao: {id:string; aviso:string; bruto:number}[]=[];
  for(let inicioLote=0;inicioLote<turnos.length;inicioLote+=4){
@@ -77,15 +83,15 @@ export async function GET(req:NextRequest){
  const [rev,fechamento,nome]=await Promise.all([
  c.admin.from('evolux_caixa_revisoes').select('id').eq('empresa_id',f.empresaId).eq('caixa_turno_id',t.id).eq('status','aprovado').limit(1).maybeSingle(),
  c.admin.from('caixa_fechamentos').select('id,diferenca').eq('empresa_id',f.empresaId).eq('caixa_turno_id',t.id).is('reaberto_em',null).single(),
- c.admin.from('evolux_funcionarios').select('nome').eq('empresa_id',f.empresaId).eq('id',t.funcionario_id).maybeSingle()
- ]);if(rev.error)throw rev.error;if(!rev.data)return null;if(fechamento.error)throw fechamento.error;if(nome.error)throw nome.error;
+ ate?null:c.admin.from('evolux_funcionarios').select('nome').eq('empresa_id',f.empresaId).eq('id',t.funcionario_id).maybeSingle()
+ ]);if(rev.error)throw rev.error;if(!rev.data)return null;if(fechamento.error)throw fechamento.error;if(nome?.error)throw nome.error;
  const retirada=await c.admin.from('evolux_livro_turnos_retirados').select('fechamento_id').eq('empresa_id',f.empresaId).eq('fechamento_id',fechamento.data.id).maybeSingle();
  if(retirada.error&&!tabelaAusente(retirada.error.code))throw retirada.error;
  if(retirada.data)return null;
  const valores={dinheiro:0,pix:0,debito:0,credito:0,cartao_crediario:0,taxas:0};
  const vendas=[];for(let o=0;;o+=200){const r=await c.admin.from('vendas').select('id,numero,total,troco').eq('empresa_id',f.empresaId).eq('caixa_turno_id',t.id).eq('situacao','concluida').order('id').range(o,o+199);if(r.error)throw r.error;vendas.push(...r.data);if(r.data.length<200)break;}
  for(let i=0;i<vendas.length;i+=100){const lote=vendas.slice(i,i+100);const pagos:Record<string,unknown>[]=[];for(let o=0;;o+=500){const r=await c.admin.from('venda_pagamentos').select('id,venda_id,forma,valor,modalidade,taxa_valor,valor_liquido').in('venda_id',lote.map(v=>v.id)).order('id').range(o,o+499);if(r.error)throw r.error;pagos.push(...r.data);if(r.data.length<500)break;}
- const semDados=pagos.filter(p=>p.forma==='cartao'&&p.taxa_valor==null&&p.valor_liquido==null);
+ const semDados=ate?[]:pagos.filter(p=>p.forma==='cartao'&&p.taxa_valor==null&&p.valor_liquido==null);
  if(semDados.length){
   for(let j=0;j<semDados.length;j+=100){
    const ajustes=await c.admin.from('evolux_livro_cartoes_regularizados').select('pagamento_id,valor_bruto,valor_liquido').eq('empresa_id',f.empresaId).in('pagamento_id',semDados.slice(j,j+100).map(p=>String(p.id)));
@@ -99,7 +105,7 @@ export async function GET(req:NextRequest){
  }
  const porVenda=new Map<unknown,Record<string,unknown>[]>();for(const p of pagos){const lista=porVenda.get(p.venda_id);if(lista)lista.push(p);else porVenda.set(p.venda_id,[p]);}
  for(const v of lote){const ps=pagamentosLiquidos(porVenda.get(v.id)||[],v);if(ps.reduce((s,p)=>s+cent(p.valor),0)!==cent(v.total))throw Error('Pagamentos não conferem no turno '+t.numero);
- for(const p of ps){const bruto=cent(p.valor);if(p.forma==='crediario')continue;if(p.forma==='dinheiro'||p.forma==='pix')valores[p.forma]+=bruto;else if(p.forma==='cartao'&&(p.modalidade==='debito'||p.modalidade==='credito')){
+ for(const p of ps){const bruto=cent(p.valor);if(p.forma==='crediario'||(ate&&p.forma!=='dinheiro'))continue;if(p.forma==='dinheiro'||p.forma==='pix')valores[p.forma]+=bruto;else if(p.forma==='cartao'&&(p.modalidade==='debito'||p.modalidade==='credito')){
   if(p.taxa_valor==null&&p.valor_liquido==null){
    const valorBruto=(bruto/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
    const dia=new Date(t.aberto_em).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'});
@@ -119,14 +125,19 @@ export async function GET(req:NextRequest){
    : {dinheiro:cent(dinheiro,origem),pix:cent(pix,origem),cartao:cent(cartao,origem)};
  }));
  valores.dinheiro+=crediario.dinheiro+trocas.dinheiro-reembolsos.dinheiro;
+ if(ate)return {dinheiro:valores.dinheiro/100};
  valores.pix+=crediario.pix+trocas.pix-reembolsos.pix;
  valores.cartao_crediario+=crediario.cartao;
  if(trocas.cartao!==0||reembolsos.cartao!==0)throw Error('Troca ou reembolso em cartão sem modalidade e taxa histórica.');
  const elegibilidade=!retirada.error&&vendas.length===0&&Number(fechamento.data.diferenca)===0
   ? await c.admin.rpc('evolux_livro_pode_retirar',{p_empresa:f.empresaId,p_fechamento:fechamento.data.id}) : null;
- return {pode_retirar:elegibilidade?.data===true,id:fechamento.data.id,caixa_turno_id:t.id,turno_numero:t.numero,aberto_em:t.aberto_em,fechado_em:t.fechado_em,operador:nome.data?.nome||'Não identificado',diferenca:fechamento.data.diferenca,...Object.fromEntries(Object.entries(valores).map(([k,v])=>[k,v/100]))};
+ return {pode_retirar:elegibilidade?.data===true,id:fechamento.data.id,caixa_turno_id:t.id,turno_numero:t.numero,aberto_em:t.aberto_em,fechado_em:t.fechado_em,operador:nome?.data?.nome||'Não identificado',diferenca:fechamento.data.diferenca,...Object.fromEntries(Object.entries(valores).map(([k,v])=>[k,v/100]))};
  }catch(e){pendencias.push('Turno '+t.numero+': '+(e instanceof Error?e.message:'Não foi possível conferir os dados.'));return null;}
  }));for(const registro of loteFechamentos)if(registro)fechamentos.push(registro);
+ }
+ if(ate){
+  const totalCentavos=fechamentos.reduce((s,f)=>s+cent(f.dinheiro),0);
+  return NextResponse.json({totalCentavos,fechamentos:fechamentos.length,pendencias},{headers});
  }
  const empresa=await db.from('empresas').select('razao_social,nome_fantasia,documento').eq('id',f.empresaId).single();if(empresa.error)throw empresa.error;
  let despesas=[];for(let o=0;;o+=500){const r=await c.admin.from('evolux_contas_pagar').select('id,descricao,pago_em,valor_pago').eq('empresa_id',f.empresaId).eq('situacao','pago').gte('pago_em',mes+'-01').lt('pago_em',fim.toISOString().slice(0,10)).order('id').range(o,o+499);if(r.error)throw r.error;despesas.push(...r.data);if(r.data.length<500)break;}

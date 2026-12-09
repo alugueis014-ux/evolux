@@ -5,9 +5,9 @@ import {fetchGuia} from '@/lib/sessao-guia-client';
 import CabecalhoModalCaixa from '../pdv/CabecalhoModalCaixa';
 const moeda=(v:number)=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 function imprimir(linhas:string[]){const w=window.open('','_blank','width=400,height=600');if(!w)return alert('Permita pop-ups para imprimir.');const d=w.document;d.title='Comprovante de crediário';const style=d.createElement('style');style.textContent='@page{size:80mm auto;margin:2mm}body{width:76mm;margin:0;font:12px/1.2 Arial;white-space:pre-wrap;overflow-wrap:anywhere}';d.head.append(style);d.body.textContent=linhas.join('\n');w.focus();w.print();}
-export default function Crediario({fechar,token,turno,noPdv=false,cliente,abas}:{abas?:React.ReactNode;fechar:()=>void;token:()=>Promise<string>;turno?:string;noPdv?:boolean;cliente?:{id:string;nome:string}|null}){
+export default function Crediario({fechar,token,turno,noPdv=false,cliente,abas,vencidosInicial=false}:{vencidosInicial?:boolean;abas?:React.ReactNode;fechar:()=>void;token:()=>Promise<string>;turno?:string;noPdv?:boolean;cliente?:{id:string;nome:string}|null}){
  const [rows,setRows]=useState<Divida[]>([]),[busca,setBusca]=useState(''),[erro,setErro]=useState(''),[busy,setBusy]=useState(false),[sel,setSel]=useState(''),[valor,setValor]=useState(''),[forma,setForma]=useState('pix'),[pagina,setPagina]=useState(0);
- const [consultado,setConsultado]=useState(false),[loading,setLoading]=useState(false),[filtro,setFiltro]=useState('todos');
+ const [consultado,setConsultado]=useState(false),[loading,setLoading]=useState(false),[filtro,setFiltro]=useState(vencidosInicial?'vencidos':'todos');
  const [marcadas,setMarcadas]=useState<string[]>([]);
  const [historico,setHistorico]=useState(false);
  const [filtroHistorico,setFiltroHistorico]=useState('todos');

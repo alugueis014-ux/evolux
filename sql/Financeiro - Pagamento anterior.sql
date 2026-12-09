@@ -7,7 +7,7 @@ alter table public.evolux_baixas_origens
 alter table public.evolux_baixas_origens
  add constraint evolux_baixas_origens_origem_check check (
   (origem in ('caixa','correspondente') and banco_id is null)
-  or (origem='pagamento_anterior' and banco_id is not null and caixa_turno_id is null and correspondente is null)
+  or (origem='pagamento_anterior' and caixa_turno_id is null and correspondente is null)
  );
 
 create or replace function public.evolux_registrar_pagamento_anterior(
@@ -23,7 +23,8 @@ begin
   where f.id=p_operador and f.empresa_id=p_empresa and f.ativo and f.papel='administrador') then
   raise exception 'Acesso restrito à administração.';
  end if;
- if not exists(select 1 from public.evolux_bancos b where b.id=v_banco and b.empresa_id=p_empresa) then
+ if (v_banco is null and p_dados->>'forma_pagamento' is distinct from 'Dinheiro')
+  or (v_banco is not null and not exists(select 1 from public.evolux_bancos b where b.id=v_banco and b.empresa_id=p_empresa)) then
   raise exception 'Selecione a conta bancária usada no pagamento.';
  end if;
  if length(v_referencia)>160 then raise exception 'A referência deve ter até 160 caracteres.'; end if;

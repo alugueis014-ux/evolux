@@ -1,3 +1,4 @@
+import {createClient} from '@supabase/supabase-js';
 import {NextRequest,NextResponse} from 'next/server';
 import {company} from '@/lib/funcionarios-server';
 import {validarSessaoFuncionario} from '@/lib/sessao-funcionario';
@@ -17,22 +18,49 @@ async function run(req:NextRequest,write:boolean){
   if(write){
    const b=await req.json().catch(()=>null);
    if(!b||typeof b!=='object')return reply({error:'Dados inválidos.'},400);
+   if((b.acao==='novo'||b.acao==='editar')&&typeof b.fornecedor==='string'&&b.fornecedor.trim()&&!(typeof b.descricao==='string'&&b.descricao.trim())){
+    const documento=typeof b.documento==='string'?b.documento.trim():'';
+    b.descricao=b.fornecedor.trim()+(documento?' · '+documento:'');
+   }
    if(b.acao==='baixar'&&!b.origem&&b.banco_id)b.origem='banco';
    const passaPeloFinanceiro=['baixar','estornar','repassar','estornar_repasse'].includes(b.acao);
    const historico=b.acao==='baixar'&&b.origem==='pagamento_anterior';
-   const rpc=historico
+   const correcao=b.acao==='corrigir_baixa';
+   const dinheiroLoja=(correcao||b.acao==='baixar')&&b.origem==='dinheiro_loja';
+   const rpc=dinheiroLoja
+    ? await admin.rpc('evolux_baixa_dinheiro_loja',{p_empresa:empresa,p_operador:f.funcionarioId,p_usuario:c.user.id,p_acao:b.acao,p_dados:b})
+    : correcao
+    ? await admin.rpc('evolux_corrigir_baixa',{p_empresa:empresa,p_operador:f.funcionarioId,p_usuario:c.user.id,p_dados:b})
+    : historico
     ? await admin.rpc('evolux_registrar_pagamento_anterior',{p_empresa:empresa,p_operador:f.funcionarioId,p_dados:b})
     : passaPeloFinanceiro
     ? await admin.rpc('evolux_conta_baixa_financeira',{p_empresa:empresa,p_operador:f.funcionarioId,p_usuario:c.user.id,p_acao:b.acao,p_dados:b})
     : await admin.rpc('evolux_boleto_operacao',{p_empresa:empresa,p_operador:f.funcionarioId,p_acao:b.acao,p_dados:b});
    if(rpc.error){
-    if(rpc.error.code==='PGRST202'||rpc.error.code==='42883')return reply({error:historico?'Aplique no Supabase a migração Financeiro - Pagamento anterior.':'Aplique no Supabase a migração Baixas em caixa e correspondentes.'},409);
+    if(rpc.error.code==='PGRST202'||rpc.error.code==='42883')return reply({error:dinheiroLoja?'Aplique a migração Financeiro - Baixas em dinheiro da loja.':correcao?'Aplique a migração Financeiro - Conciliação bancária e correção de baixa.':historico?'Aplique no Supabase a migração Financeiro - Pagamento anterior.':'Aplique no Supabase a migração Baixas em caixa e correspondentes.'},409);
     if(['P0001','22P02','22007','22008'].includes(rpc.error.code))return reply({error:rpc.error.code==='P0001'?rpc.error.message:'Confira os campos informados.'},400);
     throw rpc.error;
    }
    return reply({ok:true});
   }
 
+  if(req.nextUrl.searchParams.get('fornecedores')==='1'){
+   const url=process.env.NEXT_PUBLIC_SUPABASE_URL!;
+   const key=(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!;
+   const leitura=createClient(url,key,{global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
+   const fornecedores=[];
+   for(let offset=0;;offset+=500){
+    const r=await leitura.from('fornecedores').select('id,razao_social,nome_fantasia,cnpj')
+     .eq('empresa_id',empresa).order('razao_social').order('id').range(offset,offset+499);
+    if(r.error){
+     console.error('Busca de fornecedores para boleto',r.error);
+     return reply({error:'Não foi possível consultar os fornecedores desta empresa.'},500);
+    }
+    fornecedores.push(...r.data);
+    if(r.data.length<500)break;
+   }
+   return reply({fornecedores});
+  }
   async function consultarBaixas(inicio:number){
    const campos='id,boleto_id,origem,correspondente,referencia,valor,caixa_turno_id';
    const consultar=(selecao:string)=>admin.from('evolux_baixas_origens').select(selecao).eq('empresa_id',empresa).is('estornado_em',null).order('id').range(inicio,inicio+499);
