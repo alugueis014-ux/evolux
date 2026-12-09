@@ -18,4 +18,40 @@ export async function GET(req:NextRequest){
  return NextResponse.json({produtos,lotes,erroLotes,vendidos,erroHistorico},{headers:{'Cache-Control':'no-store'}});
  }catch(e){unstable_rethrow(e);console.error('[Estoque]',e);return NextResponse.json({error:'Falha ao consultar estoque ('+(typeof e==='object'&&e!==null&&'code' in e?String(e.code):'configuração ou conexão')+')'},{status:500});}
 }
-export async function POST(req:NextRequest){try{const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});const b=await req.json();const r=await c.admin.rpc('evolux_registrar_lote_validade',{p_empresa:f.empresaId,p_produto:b.produto_id,p_lote:b.lote,p_validade:b.validade,p_quantidade:b.quantidade});if(r.error)return NextResponse.json({error:r.error.message},{status:400});return NextResponse.json({ok:true});}catch(e){unstable_rethrow(e);return NextResponse.json({error:'Falha ao registrar lote'},{status:500});}}
+export async function POST(req:NextRequest) {
+ try {
+  const c = await company(req);
+  if (!c) return NextResponse.json({error:'Sessão inválida'},{status:401});
+  const f = await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
+  if (!f || f.papel !== 'administrador') return NextResponse.json({error:'Acesso restrito'},{status:403});
+  const b = await req.json();
+  if (b.acao === 'converter_embalagem') {
+   const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+   if (b.conferido !== true || ![b.id,b.caixa,b.cartela,b.lote].every(v => typeof v === 'string' && uuid.test(v))
+       || !Number.isInteger(b.caixas) || b.caixas < 1 || b.caixas > 10000
+       || !Number.isInteger(b.fator) || b.fator < 1 || b.fator > 1000) {
+    return NextResponse.json({error:'Confira os cadastros, o lote e as quantidades.'},{status:400});
+   }
+   const {error} = await c.admin.rpc('evolux_converter_embalagem',{
+    p_empresa:f.empresaId,p_operador:f.funcionarioId,p_id:b.id,p_caixa:b.caixa,p_cartela:b.cartela,
+    p_lote:b.lote,p_caixas:b.caixas,p_fator:b.fator
+   });
+   if (error) {
+    const mensagem = error.code === 'PGRST202' ? 'Aplique o SQL Estoque - Conversão de embalagens.'
+      : error.code === 'P0001' ? error.message : 'Não foi possível registrar a conversão. Tente novamente.';
+    console.error('[Conversão de embalagens]',error);
+    return NextResponse.json({error:mensagem},{status:400});
+   }
+   return NextResponse.json({ok:true});
+  }
+  const r = await c.admin.rpc('evolux_registrar_lote_validade',{
+   p_empresa:f.empresaId,p_produto:b.produto_id,p_lote:b.lote,p_validade:b.validade,p_quantidade:b.quantidade
+  });
+  if (r.error) return NextResponse.json({error:r.error.message},{status:400});
+  return NextResponse.json({ok:true});
+ } catch (e) {
+  unstable_rethrow(e);
+  console.error('[Atualização de estoque]',e);
+  return NextResponse.json({error:'Falha ao atualizar estoque'},{status:500});
+ }
+}
