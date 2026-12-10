@@ -18,8 +18,8 @@ export async function GET(req:NextRequest){
   if(!url||!key)throw Error('Configuração ausente');
   const usuario=createClient(url,key,{global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
   const hoje=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
-  const de=params.get('de')||new Date(Date.parse(hoje)-30*86400000).toISOString().slice(0,10);
   const ate=params.get('ate')||hoje;
+  const de=params.get('de')||ate.slice(0,8)+'01';
   const valido=(d:string)=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
   if(!valido(de)||!valido(ate)||de>ate)return reply({error:'Período inválido.'},400);
   const fimData=new Date(Date.parse(ate)+86400000).toISOString().slice(0,10);

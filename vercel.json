@@ -1,1 +1,1 @@
-{"crons":[{"path":"/api/push/vencimentos","schedule":"0 11 * * *"}]}
+{"crons":[{"path":"/api/push/vencimentos","schedule":"0 11 * * *"},{"path":"/api/sefaz","schedule":"0 12 * * *"}]}

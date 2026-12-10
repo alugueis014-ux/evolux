@@ -10,10 +10,11 @@ type Dados={eventos:Evento[];pendencias:string[];limite:number;temMais:boolean};
 const formatoData=new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",dateStyle:"short",timeStyle:"short"});
 const formatoDia=new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",dateStyle:"short"});
 const dataEvento=(e:Evento)=>(e.somenteData?formatoDia:formatoData).format(new Date(e.data));
+const hojeLocal=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Sao_Paulo"}).format(new Date());
 const moeda=new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"});
 
 export default function MovimentacoesGerais({token,onAbrir,fechar}:{token:()=>Promise<string>;onAbrir:(tipo:string)=>void;fechar:()=>void}){
- const [de,setDe]=useState(""),[ate,setAte]=useState("");
+ const [de,setDe]=useState(()=>hojeLocal().slice(0,8)+"01"),[ate,setAte]=useState(hojeLocal);
  const [tipo,setTipo]=useState(""),[operador,setOperador]=useState(""),[conta,setConta]=useState("");
  const [limite,setLimite]=useState(100);
  const [dados,setDados]=useState<Dados|null>(null),[erro,setErro]=useState(""),[carregando,setCarregando]=useState(true);

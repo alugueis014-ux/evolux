@@ -1,6 +1,7 @@
 "use client";
 import {calcularCustoXml} from "@/lib/custo-nfe";
 import NumericInput from "../NumericInput";
+import {mascaraCNPJ as formatarDocumento,mascaraCEP as formatarCep,mascaraTelefone as formatarTelefone} from "@/lib/mascaras";
 
 
 import { useEffect, useState, useMemo, useRef, useLayoutEffect } from "react";
@@ -13,6 +14,18 @@ const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabase
 type FornecedorDados = { razao_social:string; nome_fantasia:string; cnpj:string; inscricao_estadual:string; telefone:string; email:string; cep:string; logradouro:string; numero:string; complemento:string; bairro:string; cidade:string; uf:string };
 type FornecedorStatus = "consultando" | "existente" | "nao_cadastrado" | "salvando" | "indisponivel";
 const vazio: FornecedorDados = {razao_social:"",nome_fantasia:"",cnpj:"",inscricao_estadual:"",telefone:"",email:"",cep:"",logradouro:"",numero:"",complemento:"",bairro:"",cidade:"",uf:""};
+const camposComplementares = [
+  ["nome_fantasia","Nome fantasia"],["inscricao_estadual","Inscrição estadual"],["telefone","Telefone"],
+  ["email","E-mail"],["cep","CEP"],["logradouro","Logradouro"],["numero","Número"],
+  ["complemento","Complemento"],["bairro","Bairro"],["cidade","Cidade"],["uf","UF"]
+] as const satisfies readonly (readonly [keyof FornecedorDados,string])[];
+const colunasFornecedor = "id,"+camposComplementares.map(([campo])=>campo).join(",");
+type DadosComplementares=Partial<Record<typeof camposComplementares[number][0],string|null>>;
+function dadosParaCompletar(cadastro:DadosComplementares,xml:FornecedorDados){
+  return camposComplementares.flatMap(([campo,rotulo])=>
+    !cadastro[campo]?.trim()&&xml[campo].trim()?[{campo,rotulo,valor:xml[campo].trim()}]:[]
+  );
+}
 type ItemNfe = { numero: string; codigo: string; descricao: string; ean: string; unidade: string; quantidade: string; valorUnitario: string; total: string; ncm: string; pmc?: string; outrasDespesas?: number; st?: number };
 type NotaNfe = { chave: string; numero: string; serie: string; emissao: string; cnpj: string; fornecedor: string; valorTotal: string; itens: ItemNfe[]; modelo: string; tipo: string; fornecedorDados: FornecedorDados; duplicatas?: {parcela:string;vencimento:string;valor:number}[] };
 const texto = (no: Element | null, nome: string) => Array.from(no?.children ?? []).find(el => el.localName === nome)?.textContent?.trim() ?? "";
@@ -26,24 +39,10 @@ const pmcUnitario = (item: ItemNfe, fator: number): number | null => {
   const unitario = Math.floor(centavos / fator) / 100;
   return unitario > 0 ? unitario : null;
 };
-const formatarDocumento = (valor: string) => {
-  const n = valor.replace(/\D/g, "").slice(0,14);
-  return n.length === 14 ? n.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") : n;
-};
-const formatarCep = (valor: string) => {
-  const n = valor.replace(/\D/g, "").slice(0,8);
-  return n.length > 5 ? `${n.slice(0,5)}-${n.slice(5)}` : n;
-};
-const formatarTelefone = (valor: string) => {
-  const n = valor.replace(/\D/g, "").slice(0,11);
-  if (n.length <= 2) return n;
-  if (n.length <= 6) return `(${n.slice(0,2)}) ${n.slice(2)}`;
-  return `(${n.slice(0,2)}) ${n.slice(2, n.length === 11 ? 7 : 6)}-${n.slice(n.length === 11 ? 7 : 6)}`;
-};
 const reais = (v: string) => { const n=Number(v); return Number.isFinite(n) ? n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}) : "—"; };
 
 export type CadastroXml = {fornecedorId:string;codigo:string;descricao:string;ean:string;unidade:string;custo:string;custoSt:string};
-export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void;onCadastrar?:(dados:CadastroXml,onSaved:(custo:number,st:number|null)=>void,onCancel:()=>void)=>void}) {
+export default function ImportarXmlModal({onClose,onCadastrar,arquivoInicial}:{arquivoInicial?:File;onClose:()=>void;onCadastrar?:(dados:CadastroXml,onSaved:(custo:number,st:number|null)=>void,onCancel:()=>void)=>void}) {
   const [nota,setNota]=useState<NotaNfe|null>(null);
   const [ignorados,setIgnorados]=useState<string[]>([]);
   const [mostrarIgnorados,setMostrarIgnorados]=useState(false);
@@ -64,6 +63,9 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   const [fornecedorErro,setFornecedorErro]=useState("");
   const [fornecedorId,setFornecedorId]=useState("");
   const [editandoFornecedor,setEditandoFornecedor]=useState(false);
+  const [dadosPendentesFornecedor,setDadosPendentesFornecedor]=useState<ReturnType<typeof dadosParaCompletar>>([]);
+  const [completandoFornecedor,setCompletandoFornecedor]=useState(false);
+  const [fornecedorCompletado,setFornecedorCompletado]=useState(false);
   const [itensProntos,setItensProntos]=useState(false);
   const [finalizando,setFinalizando]=useState(false);
   const [finalizado,setFinalizado]=useState(false);
@@ -194,6 +196,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
   async function abrirArquivo(file:File|undefined) {
     setMostrarIgnorados(false);setNota(null);setIgnorados([]);setErro("");setNomeArquivo(file?.name??"");
     setFornecedorErro("");setFornecedorId("");setEmpresaId("");setEditandoFornecedor(false);
+    setDadosPendentesFornecedor([]);setFornecedorCompletado(false);
     setMotivoFinanceiro("");setEtapa(1);setFiltroPmc("todos");setFracionamentoConfirmado(false);setPrecos({});setFatores({});setCustos({});setErroPrecos("");setNotaDuplicada(null);setErroConsultaNota("");setChecandoDuplicidade(false);setDuplicidadeVerificada(false);setStatusFornecedor("indisponivel");setItensProntos(false);setFinalizando(false);setFinalizado(false);setResultado("");
     if(!file)return;
     if(!file.name.toLowerCase().endsWith(".xml")){setErro("Selecione um arquivo .xml de NF-e.");return;}
@@ -257,15 +260,40 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
       const id=vinculos[0].empresa_id as string;
       setEmpresaId(id);
       const {data,error}=await supabase.from("fornecedores")
-        .select("id,razao_social,cnpj").eq("empresa_id",id)
+        .select(colunasFornecedor).eq("empresa_id",id)
         .eq("cnpj",dadosEmitente.cnpj).maybeSingle();
       if(cancelled)return;
       if(error){setStatusFornecedor("indisponivel");setFornecedorErro("Não foi possível consultar o fornecedor: "+error.message);return;}
-      if(data){setFornecedorId(data.id);setStatusFornecedor("existente");setEditandoFornecedor(false);}
+      if(data){
+        const fornecedor=data as unknown as DadosComplementares&{id:string};
+        setFornecedorId(fornecedor.id);setStatusFornecedor("existente");setEditandoFornecedor(false);
+        setDadosPendentesFornecedor(dadosParaCompletar(fornecedor,dadosEmitente));
+      }
       else {setStatusFornecedor("nao_cadastrado");setEditandoFornecedor(true);}
     }
     void consultar();return()=>{cancelled=true;};
   },[nota?.chave,nota?.fornecedorDados]);
+
+  async function completarFornecedor(){
+    if(!supabase||!nota||!fornecedorId||!dadosPendentesFornecedor.length||completandoFornecedor)return;
+    setCompletandoFornecedor(true);
+    setFornecedorErro("");
+    try{
+      const {error}=await supabase.rpc("evolux_completar_fornecedor_xml",{
+        p_empresa_id:empresaId,p_fornecedor_id:fornecedorId,p_cnpj:nota.fornecedorDados.cnpj,
+        p_dados:Object.fromEntries(dadosPendentesFornecedor.map(({campo,valor})=>[campo,valor]))
+      });
+      if(error)throw new Error(error.code==="PGRST202"
+        ?"Aplique o SQL Compras - Completar fornecedor pelo XML."
+        :error.message);
+      setDadosPendentesFornecedor([]);
+      setFornecedorCompletado(true);
+    }catch(e){
+      setFornecedorErro(e instanceof Error?e.message:"Não foi possível completar o cadastro.");
+    }finally{
+      setCompletandoFornecedor(false);
+    }
+  }
 
   useEffect(()=>{
     if(!nota||!empresaId||!supabase)return;
@@ -330,6 +358,13 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
     removerRascunho();onClose();
   }
 
+  const arquivoInicialAberto=useRef<File>(undefined);
+  useEffect(()=>{
+    if(!arquivoInicial||arquivoInicialAberto.current===arquivoInicial)return;
+    arquivoInicialAberto.current=arquivoInicial;
+    void abrirArquivo(arquivoInicial);
+  },[arquivoInicial]);
+
   return <div className="ev-xml-overlay" role="presentation">
     <section className="ev-xml-modal" role="dialog" aria-modal="true" aria-labelledby="ev-xml-title">
       <header className="ev-xml-head"><div><h2 id="ev-xml-title">Entrada de Nota Fiscal</h2><p>Etapa {etapa} de 3 · {etapa===1?"Cadastro e vínculo dos produtos":etapa===2?"Conferência dos preços de venda":"Conferência financeira"}</p></div><button type="button" onClick={pedirSaida} aria-label="Fechar importação">×</button></header>
@@ -337,7 +372,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
         {!nota&&rascunhos.length>0&&<section className="ev-xml-notice ev-resume-list"><strong>Notas em andamento neste navegador</strong>{rascunhos.map(r=><button type="button" className="ev-resume-row" key={r.nota.chave} onClick={()=>retomar(r)}><span>NF-e {r.nota.numero} — {r.nota.fornecedor}</span><span aria-hidden="true">›</span></button>)}</section>}
         {sair&&<div role="presentation" className="ev-draft-overlay"><section role="dialog" aria-modal="true" aria-labelledby="ev-draft-title" className="ev-draft-dialog"><header className="ev-draft-head"><h3 id="ev-draft-title">Salvar progresso da nota fiscal</h3><button type="button" aria-label="Continuar conferência" onClick={()=>setSair(false)}>×</button></header><div className="ev-draft-body"><strong>Deseja salvar o progresso desta nota?</strong><p>Você poderá continuar neste navegador. Vínculos já confirmados permanecem cadastrados.</p><div className="ev-draft-actions"><button className="ev-draft-discard" type="button" onClick={()=>{removerRascunho();onClose();}}>Descartar rascunho</button><button className="ev-draft-save" type="button" disabled={!rascunhoKey} onClick={()=>{if(salvarRascunho())onClose();else setSair(false);}}>Salvar e sair</button></div><button className="ev-draft-continue" type="button" onClick={()=>setSair(false)}>Continuar conferência</button></div></section></div>}
 
-        <label className="ev-xml-file" style={{display:etapa!==1?"none":undefined}}>Selecionar ou trocar arquivo XML<input type="file" accept=".xml,text/xml,application/xml" onChange={e=>void abrirArquivo(e.target.files?.[0])}/></label>
+        <label className="ev-xml-file" style={{display:etapa!==1?"none":undefined}}>Selecionar ou trocar arquivo XML<input type="file" accept=".xml,text/xml,application/xml" disabled={completandoFornecedor} onChange={e=>void abrirArquivo(e.target.files?.[0])}/></label>
         {nomeArquivo&&etapa!==3&&<p className="ev-xml-small">Arquivo: {nomeArquivo}</p>}
         {lendo&&<p>Lendo arquivo...</p>}
         {erro&&<p className="ev-xml-error" role="alert">{erro}</p>}
@@ -351,7 +386,17 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
            <div className="ev-xml-supplier" style={{display:etapa!==1?"none":undefined}}>
              <h3>Fornecedor da NF-e</h3>
              {statusFornecedor==="consultando"&&<p>Consultando CNPJ no Supabase...</p>}
-             {statusFornecedor==="existente"&&<p className="ev-xml-success">Fornecedor encontrado e vinculado para esta conferência.</p>}
+             {statusFornecedor==="existente"&&<>
+               <p className="ev-xml-success" role="status">{fornecedorCompletado?"Cadastro do fornecedor complementado com os dados do XML.":"Fornecedor encontrado e vinculado para esta conferência."}</p>
+               {dadosPendentesFornecedor.length>0&&<>
+                 <details>
+                   <summary>Ver campos que serão preenchidos ({dadosPendentesFornecedor.length})</summary>
+                   <ul>{dadosPendentesFornecedor.map(({campo,rotulo,valor})=><li key={campo}><strong>{rotulo}</strong> · {valor}</li>)}</ul>
+                 </details>
+                 <button type="button" className="ev-xml-confirm-supplier" disabled={completandoFornecedor}
+                   onClick={()=>void completarFornecedor()}>{completandoFornecedor?"Salvando…":"Completar cadastro pelo XML"}</button>
+               </>}
+             </>}
              {statusFornecedor==="nao_cadastrado"&&<>
                <p>Fornecedor não cadastrado. Confira os dados extraídos do XML antes de salvar.</p>
                {editandoFornecedor&&<div className="ev-xml-supplier-grid">
@@ -411,7 +456,7 @@ export default function ImportarXmlModal({onClose,onCadastrar}:{onClose:()=>void
               {!conversoesValidas&&<p className="ev-xml-error">Informe um número inteiro de unidades por embalagem (mínimo 1).</p>}
               {erroPrecos&&<p className="ev-xml-error" role="alert">{erroPrecos}</p>}
            </section>}
-           {etapa===3&&<section className="ev-price-stage ev-finance-stage"><div className="ev-fin-identificacao"><h3>Contas a pagar</h3><span>NF-e {nota.numero||"—"} · Série {nota.serie||"—"} · {nota.fornecedor||"Fornecedor não informado"}</span></div><div className="ev-fin-totais"><div>Valor fiscal<strong>{reais(nota.valorTotal)}</strong></div><div>Total dos boletos<strong>{reais(String(totalCentavos/100))}</strong></div><div>Diferença (informativa)<strong>{reais(String(diferenca/100))}</strong></div></div><table><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor (R$)</th><th>Ação</th></tr></thead><tbody>{parcelas.map((d,i)=><tr key={i}><td><input aria-label="Parcela" value={d.parcela} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,parcela:e.target.value}:x))}/></td><td><input aria-label="Vencimento" aria-invalid={!dataParcelaValida(d.vencimento)} type="date" value={d.vencimento} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,vencimento:e.target.value}:x))}/></td><td><input aria-label="Valor da parcela" type="number" min="0.01" step="0.01" value={d.valor||""} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,valor:Number(e.target.value)}:x))}/></td><td><button type="button" onClick={()=>alterarParcelas(parcelas.filter((_,j)=>j!==i))}>Excluir</button></td></tr>)}</tbody></table><div className="ev-fin-acoes"><button type="button" onClick={()=>{let n=1;while(parcelas.some(d=>d.parcela===String(n).padStart(3,"0")))n++;alterarParcelas([...parcelas,{parcela:String(n).padStart(3,"0"),vencimento:"",valor:0}]);}}>+ Adicionar parcela</button>{diferenca!==0&&parcelas.length>0&&<label className="ev-fin-observacao">Observação financeira (opcional)<input style={{width:"100%"}} value={motivoFinanceiro} onChange={e=>{setFinanceiroConfirmado(false);setMotivoFinanceiro(e.target.value);}}/></label>}</div>{!financeiroValido&&<p className="ev-xml-error">Confira as parcelas: números únicos, valores positivos e datas válidas. {parcelas.filter(d=>!dataParcelaValida(d.vencimento)).map(d=>`Vencimento inválido na parcela ${d.parcela}.`).join(" ")}</p>}<label className="ev-fin-confirmar"><input type="checkbox" style={{width:18,height:18}} checked={financeiroConfirmado} onChange={e=>setFinanceiroConfirmado(e.target.checked)}/>{parcelas.length?"Confirmo os valores e vencimentos das parcelas":"Confirmo que não há parcelas a lançar no Contas a Pagar"}</label></section>}
+           {etapa===3&&<section className="ev-price-stage ev-finance-stage"><div className="ev-fin-identificacao"><h3>Contas a pagar</h3><span>NF-e {nota.numero||"—"} · Série {nota.serie||"—"} · {nota.fornecedor||"Fornecedor não informado"}</span></div><div className="ev-fin-totais"><div>Valor fiscal<strong>{reais(nota.valorTotal)}</strong></div><div>Total dos boletos<strong>{reais(String(totalCentavos/100))}</strong></div><div>Diferença (informativa)<strong>{reais(String(diferenca/100))}</strong></div></div><table><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor (R$)</th><th>Ação</th></tr></thead><tbody>{parcelas.map((d,i)=><tr key={i}><td><input aria-label="Parcela" value={d.parcela} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,parcela:e.target.value}:x))}/></td><td><input aria-label="Vencimento" aria-invalid={!dataParcelaValida(d.vencimento)} type="date" value={d.vencimento} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,vencimento:e.target.value}:x))}/></td><td><NumericInput aria-label="Valor da parcela" decimalSeparator="." inputMode="decimal" value={d.valor||""} onChange={e=>alterarParcelas(parcelas.map((x,j)=>j===i?{...x,valor:Number(e.target.value)}:x))}/></td><td><button type="button" onClick={()=>alterarParcelas(parcelas.filter((_,j)=>j!==i))}>Excluir</button></td></tr>)}</tbody></table><div className="ev-fin-acoes"><button type="button" onClick={()=>{let n=1;while(parcelas.some(d=>d.parcela===String(n).padStart(3,"0")))n++;alterarParcelas([...parcelas,{parcela:String(n).padStart(3,"0"),vencimento:"",valor:0}]);}}>+ Adicionar parcela</button>{diferenca!==0&&parcelas.length>0&&<label className="ev-fin-observacao">Observação financeira (opcional)<input style={{width:"100%"}} value={motivoFinanceiro} onChange={e=>{setFinanceiroConfirmado(false);setMotivoFinanceiro(e.target.value);}}/></label>}</div>{!financeiroValido&&<p className="ev-xml-error">Confira as parcelas: números únicos, valores positivos e datas válidas. {parcelas.filter(d=>!dataParcelaValida(d.vencimento)).map(d=>`Vencimento inválido na parcela ${d.parcela}.`).join(" ")}</p>}<label className="ev-fin-confirmar"><input type="checkbox" style={{width:18,height:18}} checked={financeiroConfirmado} onChange={e=>setFinanceiroConfirmado(e.target.checked)}/>{parcelas.length?"Confirmo os valores e vencimentos das parcelas":"Confirmo que não há parcelas a lançar no Contas a Pagar"}</label></section>}
            {etapa!==3&&<p className="ev-xml-key"><strong>Chave de acesso:</strong> {nota.chave||"Não identificada"}</p>}
         </>}
       </div>

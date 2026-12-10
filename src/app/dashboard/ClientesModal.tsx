@@ -1,4 +1,5 @@
 "use client";
+import {digitos,mascaraCPF,mascaraCNPJ,mascaraCEP,mascaraTelefone} from "@/lib/mascaras";
 import {useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
 import {useCallback,useEffect,useMemo,useState} from "react";
 import {clienteEmpresa as createClient} from "@/lib/supabase-browser";
@@ -9,13 +10,6 @@ const db=url&&key?createClient(url,key):null;
 type Cliente={id:string;codigo:number;tipo:"PF"|"PJ";nome:string;documento:string|null;telefone:string|null;email:string|null;cep:string|null;logradouro:string|null;numero:string|null;complemento:string|null;bairro:string|null;cidade:string|null;uf:string|null;observacoes:string|null;ativo:boolean};
 type FormCliente={tipo:"PF"|"PJ";nome:string;documento:string;telefone:string;email:string;cep:string;logradouro:string;numero:string;complemento:string;bairro:string;cidade:string;uf:string;observacoes:string};
 const inicial:FormCliente={tipo:"PF",nome:"",documento:"",telefone:"",email:"",cep:"",logradouro:"",numero:"",complemento:"",bairro:"",cidade:"",uf:"",observacoes:""};
-const digitos=(v:string)=>v.replace(/\D/g,"");
-
-// Máscaras visuais brasileiras. CPF/CNPJ e CEP continuam armazenados sem pontuação.
-const mascaraCPF=(v:string)=>{const n=digitos(v).slice(0,11);return n.replace(/^(\d{3})(\d)/,"$1.$2").replace(/^(\d{3})\.(\d{3})(\d)/,"$1.$2.$3").replace(/\.(\d{3})(\d)/,".$1-$2");};
-const mascaraCNPJ=(v:string)=>{const n=digitos(v).slice(0,14);return n.replace(/^(\d{2})(\d)/,"$1.$2").replace(/^(\d{2})\.(\d{3})(\d)/,"$1.$2.$3").replace(/\.(\d{3})(\d)/,".$1/$2").replace(/(\d{4})(\d)/,"$1-$2");};
-const mascaraCEP=(v:string)=>digitos(v).slice(0,8).replace(/^(\d{5})(\d)/,"$1-$2");
-const mascaraTelefone=(v:string)=>{const n=digitos(v).slice(0,11);if(!n)return "";if(n.length<=2)return "("+n;const d="("+n.slice(0,2)+") "+n.slice(2);return n.length<=6?d:n.length<=10?"("+n.slice(0,2)+") "+n.slice(2,6)+"-"+n.slice(6):"("+n.slice(0,2)+") "+n.slice(2,7)+"-"+n.slice(7);};
 const normalizar=(v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 function documentoValido(v:string,tipo:"PF"|"PJ"){
  const n=digitos(v);if(!n)return true;
@@ -80,7 +74,7 @@ export default function ClientesModal({empresaId,onClose,iniciarNovo=false,onSav
   if(e.key==="F2"){e.preventDefault();novo();}else if(e.key==="F3"){e.preventDefault();document.getElementById("ev-cliente-pesquisa")?.focus();}else if(e.key==="F4"&&atual){e.preventDefault();editar();}else if(e.key==="Delete"&&atual){if((e.target as HTMLElement)?.closest("input,textarea,select,[contenteditable='true']"))return;e.preventDefault();void apagar();}
  };window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);});
  return <div className="ev-cli-overlay" onMouseDown={e=>{if(e.target===e.currentTarget && !formAberto && !salvando)onClose();}}><section className="ev-cli-modal" role="dialog" aria-modal="true" aria-label="Cadastro de clientes">
-  <header className="ev-cli-header"><div><h2>Cadastro de Clientes</h2>{onCrediario&&<button type="button" disabled={!atual} onClick={()=>atual&&onCrediario({id:atual.id,nome:atual.nome})}>Consultar Crediário</button>}<p>Consulte e gerencie os clientes da empresa</p></div><button type="button" onClick={onClose} aria-label="Fechar">×</button></header>
+  <header className="ev-cli-header"><div><h2>Cadastro de Clientes</h2>{onCrediario&&<button type="button" disabled={!atual} onClick={()=>atual&&onCrediario({id:atual.id,nome:atual.nome})}>Consultar Crediário</button>}<p>Consulte e gerencie os clientes da empresa</p></div><button type="button" onClick={onClose} aria-label="Fechar" aria-keyshortcuts="Escape" title="Fechar (Esc)">×</button></header>
   <div className="ev-cli-body">
    {erro&&<div className="ev-cli-error" role="alert">{erro}</div>}{aviso&&<div className="ev-cli-ok" role="status">{aviso}</div>}
    <div className="ev-cli-table"><table><thead><tr><th>Tipo</th><th>Código</th><th>Nome / Razão social</th><th>Telefone</th><th>E-mail</th></tr></thead><tbody>
@@ -89,7 +83,7 @@ export default function ClientesModal({empresaId,onClose,iniciarNovo=false,onSav
    <div className="ev-cli-count">Clientes encontrados: {filtrados.length}</div>
    <div className="ev-cli-search"><label>Pesquisar cadastro existente por <strong>{modo}</strong><input id="ev-cliente-pesquisa" value={pesquisa} onChange={e=>setPesquisa(e.target.value)} placeholder="Digite para pesquisar"/></label><label>Modo de pesquisa<select value={modo} onChange={e=>setModo(e.target.value as typeof modo)}><option value="nome">Nome</option><option value="documento">CPF/CNPJ</option><option value="telefone">Telefone</option><option value="codigo">Código</option><option value="email">E-mail</option><option value="cidade">Cidade</option></select></label></div>
   </div>
-  <footer className="ev-cli-footer"><div className="ev-cli-actions"><button type="button" onClick={novo}>＋ Novo (F2)</button><button type="button" disabled={!atual||apagando} onClick={()=>void apagar()}>Apagar (Del)</button><button type="button" disabled={!atual} onClick={editar}>Editar (F4)</button><button type="button" onClick={()=>document.getElementById("ev-cliente-pesquisa")?.focus()}>Pesquisar (F3)</button><button type="button" disabled title="Disponível após implementação do PDV">Histórico de compras (F5)</button></div><button type="button" className="ev-cli-close" onClick={onClose}>Fechar (Esc)</button></footer>
+  <footer className="ev-cli-footer"><div className="ev-cli-actions"><button type="button" onClick={novo}>＋ Novo (F2)</button><button type="button" disabled={!atual||apagando} onClick={()=>void apagar()}>Apagar (Del)</button><button type="button" disabled={!atual} onClick={editar}>Editar (F4)</button><button type="button" onClick={()=>document.getElementById("ev-cliente-pesquisa")?.focus()}>Pesquisar (F3)</button><button type="button" disabled title="Disponível após implementação do PDV">Histórico de compras (F5)</button></div></footer>
  </section>
  {formAberto&&<div className="ev-cli-form-overlay"><section className="ev-cli-form-modal" role="dialog" aria-modal="true" aria-label={editando?"Editar cliente":"Novo cliente"}>
   <header className="ev-cli-header"><div><h2>{editando?"Editar cliente":"Novo cliente"}</h2><p>Preencha os dados do cliente</p></div><button type="button" onClick={()=>setFormAberto(false)} disabled={salvando} aria-label="Fechar cadastro">×</button></header>

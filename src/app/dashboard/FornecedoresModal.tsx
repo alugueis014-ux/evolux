@@ -1,4 +1,5 @@
 "use client";
+import {digitos,mascaraCNPJ,mascaraCEP,mascaraTelefone} from "@/lib/mascaras";
 import {useAtualizacaoCadastros} from "@/lib/realtime-cadastros";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -10,7 +11,6 @@ const supabase = url && key ? createClient(url, key) : null;
 type Fornecedor = { id: string; razao_social: string; nome_fantasia: string | null; cnpj: string; inscricao_estadual: string | null; telefone: string | null; email: string | null; cidade: string | null; uf: string | null };
 type Form = { razao_social: string; nome_fantasia: string; cnpj: string; inscricao_estadual: string; telefone: string; email: string; cep: string; logradouro: string; numero: string; complemento: string; bairro: string; cidade: string; uf: string };
 const vazio: Form = { razao_social:"", nome_fantasia:"", cnpj:"", inscricao_estadual:"", telefone:"", email:"", cep:"", logradouro:"", numero:"", complemento:"", bairro:"", cidade:"", uf:"" };
-const digitos = (s:string) => s.replace(/\D/g, "");
 function cnpjValido(cnpj:string) {
   const s=digitos(cnpj);
   if(s.length!==14 || /^(\d)\1+$/.test(s)) return false;
@@ -52,7 +52,7 @@ export default function FornecedoresModal({empresaId,onClose}:{empresaId:string;
     if(!cnpjValido(cnpj)){setErroForm("Informe um CNPJ válido, com 14 dígitos e verificadores corretos.");return;}
     if(form.uf.trim() && !/^[A-Za-z]{2}$/.test(form.uf.trim())){setErroForm("A UF deve conter duas letras.");return;}
     setSalvando(true);setErroForm("");
-    const campos=Object.fromEntries(Object.entries(form).map(([k,v])=>[k,k==="cnpj"?cnpj:v.trim()||null]));
+    const campos=Object.fromEntries(Object.entries(form).map(([k,v])=>[k,k==="cnpj"?cnpj:(k==="cep"||k==="telefone"?digitos(v):v.trim())||null]));
     const {error}=await supabase.from("fornecedores").insert({...campos,razao_social:form.razao_social.trim(),empresa_id:empresaId});
     setSalvando(false);
     if(error){setErroForm(error.code==="23505"?"Este CNPJ já está cadastrado nesta empresa.":"Não foi possível salvar: "+error.message);return;}
@@ -61,15 +61,15 @@ export default function FornecedoresModal({empresaId,onClose}:{empresaId:string;
   const filtrados=lista.filter(f=>[f.razao_social,f.nome_fantasia??"",f.cnpj].some(v=>v.toLocaleLowerCase("pt-BR").includes(pesquisa.toLocaleLowerCase("pt-BR"))));
   return <div className="ev-supplier-overlay" onMouseDown={e=>{if(e.target===e.currentTarget && !formAberto && !salvando)onClose();}}>
     <section className="ev-supplier-modal" role="dialog" aria-modal="true" aria-label="Cadastro de Fornecedores">
-      <header className="ev-supplier-head"><div><h2>Cadastro de Fornecedores</h2><p>Consulte e cadastre fornecedores da sua empresa.</p></div><button type="button" onClick={onClose} aria-label="Fechar">×</button></header>
+      <header className="ev-supplier-head"><div><h2>Cadastro de Fornecedores</h2><p>Consulte e cadastre fornecedores da sua empresa.</p></div><button type="button" onClick={onClose} aria-label="Fechar" aria-keyshortcuts="Escape" title="Fechar (Esc)">×</button></header>
       <div className="ev-supplier-search"><label htmlFor="ev-supplier-search">Pesquisar fornecedores</label><input id="ev-supplier-search" autoFocus value={pesquisa} onChange={e=>setPesquisa(e.target.value)} placeholder="Razão social, fantasia ou CNPJ" /></div>
       <div className="ev-supplier-table"><table><thead><tr><th>Razão social</th><th>CNPJ</th><th>Cidade / UF</th><th>Telefone</th></tr></thead><tbody>{carregando?<tr><td colSpan={4}>Carregando fornecedores...</td></tr>:erro?<tr><td colSpan={4} role="alert">{erro}</td></tr>:filtrados.length?filtrados.map(f=><tr key={f.id}><td>{f.razao_social}{f.nome_fantasia&&<small>{f.nome_fantasia}</small>}</td><td>{f.cnpj}</td><td>{[f.cidade,f.uf].filter(Boolean).join(" / ")||"—"}</td><td>{f.telefone||"—"}</td></tr>):<tr><td colSpan={4}>Nenhum fornecedor encontrado. Clique em Novo (F2) para cadastrar.</td></tr>}</tbody></table></div>
-      <footer className="ev-supplier-footer"><button type="button" onClick={()=>{setForm({...vazio});setErroForm("");setFormAberto(true);}} disabled={!empresaId}>+ Novo (F2)</button><button type="button" className="primary" onClick={onClose}>Fechar (Esc)</button></footer>
+      <footer className="ev-supplier-footer"><button type="button" onClick={()=>{setForm({...vazio});setErroForm("");setFormAberto(true);}} disabled={!empresaId}>+ Novo (F2)</button></footer>
     </section>
     {formAberto&&<div className="ev-supplier-overlay nested"><section className="ev-supplier-form-modal" role="dialog" aria-modal="true" aria-label="Novo Fornecedor">
       <header className="ev-supplier-head"><div><h2>Novo Fornecedor</h2><p>Dados que poderão ser utilizados na importação de notas fiscais.</p></div><button type="button" onClick={()=>!salvando&&setFormAberto(false)} aria-label="Cancelar">×</button></header>
       <form id="ev-fornecedor-form" onSubmit={salvar} className="ev-supplier-form"><div className="ev-supplier-grid">
-        {([['razao_social','Razão social *'],['nome_fantasia','Nome fantasia'],['cnpj','CNPJ *'],['inscricao_estadual','Inscrição estadual'],['telefone','Telefone'],['email','E-mail'],['cep','CEP'],['logradouro','Logradouro'],['numero','Número'],['complemento','Complemento'],['bairro','Bairro'],['cidade','Cidade'],['uf','UF']] as [keyof Form,string][]).map(([campo,rotulo])=><label key={campo} className={campo==="razao_social"?"wide":""}>{rotulo}<input autoFocus={campo==="razao_social"} required={campo==="razao_social"||campo==="cnpj"} type={campo==="email"?"email":"text"} maxLength={campo==="cnpj"?18:campo==="uf"?2:campo==="cep"?9:campo==="email"?150:200} value={form[campo]} onChange={e=>alterar(campo,e.target.value)} /></label>)}
+        {([['razao_social','Razão social *'],['nome_fantasia','Nome fantasia'],['cnpj','CNPJ *'],['inscricao_estadual','Inscrição estadual'],['telefone','Telefone'],['email','E-mail'],['cep','CEP'],['logradouro','Logradouro'],['numero','Número'],['complemento','Complemento'],['bairro','Bairro'],['cidade','Cidade'],['uf','UF']] as [keyof Form,string][]).map(([campo,rotulo])=><label key={campo} className={campo==="razao_social"?"wide":""}>{rotulo}<input autoFocus={campo==="razao_social"} required={campo==="razao_social"||campo==="cnpj"} type={campo==="email"?"email":"text"} maxLength={campo==="cnpj"?18:campo==="uf"?2:campo==="cep"?9:campo==="telefone"?15:campo==="email"?150:200} inputMode={campo==="telefone"?"tel":campo==="cnpj"||campo==="cep"?"numeric":undefined} value={campo==="cnpj"?mascaraCNPJ(form[campo]):campo==="cep"?mascaraCEP(form[campo]):campo==="telefone"?mascaraTelefone(form[campo]):form[campo]} onChange={e=>alterar(campo,campo==="cnpj"?digitos(e.target.value).slice(0,14):campo==="cep"?digitos(e.target.value).slice(0,8):campo==="telefone"?digitos(e.target.value).slice(0,11):e.target.value)} /></label>)}
       </div>{erroForm&&<p role="alert" className="ev-supplier-error">{erroForm}</p>}</form>
       <footer className="ev-supplier-footer"><button type="button" onClick={()=>setFormAberto(false)} disabled={salvando}>Cancelar</button><button type="submit" id="ev-fornecedor-submit" form="ev-fornecedor-form" className="primary" disabled={salvando}>{salvando?"Salvando...":"Salvar (F12)"}</button></footer>
     </section></div>}

@@ -59,6 +59,99 @@ export async function POST(req:NextRequest){
  }
 }
 
+async function consultarDespesasMensais(admin:ReturnType<typeof clients>['admin'],empresaId:string,mes:string,inicio:Date,fim:Date,pendencias:string[],detalhar=false){
+ let despesas=[];for(let o=0;;o+=500){const r=await admin.from('evolux_contas_pagar').select('id,descricao,fornecedor,pago_em,valor_pago,banco_id,forma_pagamento,categoria_id').eq('empresa_id',empresaId).eq('situacao','pago').gte('pago_em',mes+'-01').lt('pago_em',fim.toISOString().slice(0,10)).order('id').range(o,o+499);if(r.error)throw r.error;despesas.push(...r.data);if(r.data.length<500)break;}
+ const origens=new Map<string,{origem:string;banco_id?:string|null}>();
+ let adiantamentosDisponiveis=true;
+ for(let i=0;i<despesas.length;i+=100){
+  const ids=despesas.slice(i,i+100).map(d=>d.id);
+  const consulta=(campos:string)=>admin.from('evolux_baixas_origens').select(campos).eq('empresa_id',empresaId)
+   .is('estornado_em',null).in('boleto_id',ids);
+  const campos='boleto_id,origem';
+  const completa=await consulta(detalhar?campos+',banco_id':campos);
+  const r=completa.error&&['42703','PGRST204'].includes(completa.error.code)?await consulta(campos):completa;
+  if(r.error){
+   if(tabelaAusente(r.error.code)){adiantamentosDisponiveis=false;break;}
+   throw r.error;
+  }
+  for(const b of r.data as unknown as {boleto_id:string;origem:string;banco_id?:string|null}[])origens.set(b.boleto_id,b);
+ }
+ despesas=despesas.filter(d=>origens.get(d.id)?.origem!=='correspondente');
+ const idsRepasses=new Set<string>();
+ const repasses: {id:string;baixa_id:string;data:string;valor:number;estornado_em:string|null;banco_id:string|null;caixa_turno_id:string|null}[]=[];
+ if(adiantamentosDisponiveis){
+  for(const dataEstorno of [false,true]){
+   for(let o=0;;o+=500){
+    const consulta=admin.from('evolux_correspondente_repasses').select('id,baixa_id,data,valor,estornado_em,banco_id,caixa_turno_id').eq('empresa_id',empresaId);
+    const r=await (dataEstorno
+     ? consulta.gte('estornado_em',inicio.toISOString()).lt('estornado_em',fim.toISOString())
+     : consulta.gte('data',mes+'-01').lt('data',fim.toISOString().slice(0,10)))
+     .order('id').range(o,o+499);
+    if(r.error){if(tabelaAusente(r.error.code))break;throw r.error;}
+    for(const linha of r.data)if(!idsRepasses.has(linha.id)){repasses.push(linha);idsRepasses.add(linha.id);}
+    if(r.data.length<500)break;
+   }
+  }
+ }
+ const baixasRepasse=new Map<string,{nome:string;boletoId:string}>();
+ const idsBaixas=[...new Set(repasses.map(r=>r.baixa_id))];
+ for(let i=0;i<idsBaixas.length;i+=100){
+  const r=await admin.from('evolux_baixas_origens').select('id,correspondente,boleto_id').eq('empresa_id',empresaId).in('id',idsBaixas.slice(i,i+100));
+  if(r.error)throw r.error;
+  for(const b of r.data)baixasRepasse.set(b.id,{nome:b.correspondente||'Correspondente',boletoId:b.boleto_id});
+ }
+ const categoriaRepasse=new Map<string,string|null>();
+ if(detalhar){
+  const boletos=[...new Set([...baixasRepasse.values()].map(b=>b.boletoId))];
+  for(let i=0;i<boletos.length;i+=100){
+   const resultado=await admin.from('evolux_contas_pagar').select('id,categoria_id').eq('empresa_id',empresaId).in('id',boletos.slice(i,i+100));
+   if(resultado.error)throw resultado.error;
+   for(const boleto of resultado.data)categoriaRepasse.set(boleto.id,boleto.categoria_id);
+  }
+ }
+ const contas = new Map<string,{nome:string;tipo:string;conta:string}>();
+ if(detalhar){
+  for(let offset=0;;offset+=500){
+   const bancos=await admin.from('evolux_bancos').select('id,nome,tipo,conta').eq('empresa_id',empresaId).order('id').range(offset,offset+499);
+   if(bancos.error){if(tabelaAusente(bancos.error.code))break;throw bancos.error;}
+   for(const banco of bancos.data)contas.set(banco.id,banco);
+   if(bancos.data.length<500)break;
+  }
+ }
+ const rotuloBanco=(id:string)=>{
+  const banco=contas.get(id);
+  if(!banco)return 'Conta bancária';
+  if(banco.tipo==='caixa físico')return 'Dinheiro da loja';
+  return banco.conta ? banco.nome+' · '+banco.conta : banco.nome;
+ };
+ const dataLocal=(data:string)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date(data));
+ const repassesMes=repasses.flatMap(r=>{
+  const baixa=baixasRepasse.get(r.baixa_id);
+  const nome=baixa?.nome||'Correspondente';
+  const categoria_id=baixa?categoriaRepasse.get(baixa.boletoId)??null:null;
+  const origem=r.caixa_turno_id?'Dinheiro do turno':r.banco_id?rotuloBanco(r.banco_id):'Origem não registrada';
+  const saida=r.data.startsWith(mes+'-')?[{id:'repasse-'+r.id,descricao:'Repasse · '+nome,pago_em:r.data,valor_pago:r.valor,origem,categoria_id}]:[];
+  const estorno=r.estornado_em?dataLocal(r.estornado_em):null;
+  if(estorno?.startsWith(mes+'-'))saida.push({id:'estorno-repasse-'+r.id,descricao:'Estorno de repasse · '+nome,pago_em:estorno,valor_pago:-r.valor,origem,categoria_id});
+  return saida;
+ });
+ for(const despesa of despesas.filter(d=>d.valor_pago==null)){
+  const baixa=await admin.from('evolux_banco_movimentos').select('valor').eq('empresa_id',empresaId)
+   .eq('boleto_id',despesa.id).eq('data',String(despesa.pago_em).slice(0,10)).lt('valor',0).limit(2);
+  if(!baixa.error&&baixa.data.length===1)despesa.valor_pago=-cent(baixa.data[0].valor,'baixa bancária')/100;
+  else pendencias.push('Conta paga em '+despesa.pago_em+' — '+despesa.descricao+': valor pago sem baixa comprovada.');
+ }
+ const contasPagas=despesas.filter(d=>d.valor_pago!=null).map(d=>{
+  const baixa=origens.get(d.id);
+  const banco=baixa?.banco_id||d.banco_id;
+  const origem=baixa?.origem==='caixa'?'Dinheiro do turno'
+   :baixa?.origem==='pagamento_anterior'?(banco?rotuloBanco(banco):'Dinheiro da loja')+' · Pagamento anterior'
+   :banco?rotuloBanco(banco):d.forma_pagamento||'Origem não registrada';
+  return {id:d.id,descricao:d.descricao,fornecedor:d.fornecedor?.trim(),pago_em:d.pago_em,valor_pago:d.valor_pago,origem,categoria_id:d.categoria_id};
+ });
+ return [...contasPagas,...repassesMes].sort((a,b)=>String(a.pago_em).localeCompare(String(b.pago_em))||a.id.localeCompare(b.id));
+}
+
 export async function GET(req:NextRequest){
  await connection();
  try{
@@ -72,6 +165,15 @@ export async function GET(req:NextRequest){
  if(!ate&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes))return NextResponse.json({error:'Mês inválido.'},{status:400,headers});
  const [ano,m]=mes.split('-').map(Number);
  const inicio=new Date(`${mes}-01T00:00:00-03:00`),fim=ate?new Date(+ate+86400000):new Date(Date.UTC(ano,m,1,3));
+ if(!ate&&req.nextUrl.searchParams.get('despesas')==='1'){
+  const pendencias:string[]=[];
+  const [despesas,categorias]=await Promise.all([
+   consultarDespesasMensais(c.admin,f.empresaId,mes,inicio,fim,pendencias,true),
+   c.admin.from('despesa_categorias').select('id,nome').eq('empresa_id',f.empresaId).order('nome').order('id')
+  ]);
+  if(categorias.error)throw categorias.error;
+  return NextResponse.json({despesas,pendencias,categorias:categorias.data},{headers});
+ }
  const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;if(!url||!key)throw Error('Configuração ausente');
  const db=createClient(url,key,{global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
  const turnos=[];
@@ -140,57 +242,8 @@ export async function GET(req:NextRequest){
   return NextResponse.json({totalCentavos,fechamentos:fechamentos.length,pendencias},{headers});
  }
  const empresa=await db.from('empresas').select('razao_social,nome_fantasia,documento').eq('id',f.empresaId).single();if(empresa.error)throw empresa.error;
- let despesas=[];for(let o=0;;o+=500){const r=await c.admin.from('evolux_contas_pagar').select('id,descricao,pago_em,valor_pago').eq('empresa_id',f.empresaId).eq('situacao','pago').gte('pago_em',mes+'-01').lt('pago_em',fim.toISOString().slice(0,10)).order('id').range(o,o+499);if(r.error)throw r.error;despesas.push(...r.data);if(r.data.length<500)break;}
- const contaAdiantada=new Set<string>();
- let adiantamentosDisponiveis=true;
- for(let i=0;i<despesas.length;i+=100){
-  const r=await c.admin.from('evolux_baixas_origens').select('boleto_id').eq('empresa_id',f.empresaId)
-   .eq('origem','correspondente').is('estornado_em',null).in('boleto_id',despesas.slice(i,i+100).map(d=>d.id));
-  if(r.error){
-   if(tabelaAusente(r.error.code)){adiantamentosDisponiveis=false;break;}
-   throw r.error;
-  }
-  for(const b of r.data)contaAdiantada.add(b.boleto_id);
- }
- despesas=despesas.filter(d=>!contaAdiantada.has(d.id));
- const idsRepasses=new Set<string>();
- const repasses: {id:string;baixa_id:string;data:string;valor:number;estornado_em:string|null}[]=[];
- if(adiantamentosDisponiveis){
-  for(const dataEstorno of [false,true]){
-   for(let o=0;;o+=500){
-    const consulta=c.admin.from('evolux_correspondente_repasses').select('id,baixa_id,data,valor,estornado_em').eq('empresa_id',f.empresaId);
-    const r=await (dataEstorno
-     ? consulta.gte('estornado_em',inicio.toISOString()).lt('estornado_em',fim.toISOString())
-     : consulta.gte('data',mes+'-01').lt('data',fim.toISOString().slice(0,10)))
-     .order('id').range(o,o+499);
-    if(r.error){if(tabelaAusente(r.error.code))break;throw r.error;}
-    for(const linha of r.data)if(!idsRepasses.has(linha.id)){repasses.push(linha);idsRepasses.add(linha.id);}
-    if(r.data.length<500)break;
-   }
-  }
- }
- const baixasRepasse=new Map<string,string>();
- const idsBaixas=[...new Set(repasses.map(r=>r.baixa_id))];
- for(let i=0;i<idsBaixas.length;i+=100){
-  const r=await c.admin.from('evolux_baixas_origens').select('id,correspondente').eq('empresa_id',f.empresaId).in('id',idsBaixas.slice(i,i+100));
-  if(r.error)throw r.error;
-  for(const b of r.data)baixasRepasse.set(b.id,b.correspondente||'Correspondente');
- }
- const dataLocal=(data:string)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date(data));
- const repassesMes=repasses.flatMap(r=>{
-  const nome=baixasRepasse.get(r.baixa_id)||'Correspondente';
-  const saida=r.data.startsWith(mes+'-')?[{id:'repasse-'+r.id,descricao:'Repasse · '+nome,pago_em:r.data,valor_pago:r.valor}]:[];
-  const estorno=r.estornado_em?dataLocal(r.estornado_em):null;
-  if(estorno?.startsWith(mes+'-'))saida.push({id:'estorno-repasse-'+r.id,descricao:'Estorno de repasse · '+nome,pago_em:estorno,valor_pago:-r.valor});
-  return saida;
- });
- for(const despesa of despesas.filter(d=>d.valor_pago==null)){
-  const baixa=await c.admin.from('evolux_banco_movimentos').select('valor').eq('empresa_id',f.empresaId)
-   .eq('boleto_id',despesa.id).eq('data',String(despesa.pago_em).slice(0,10)).lt('valor',0).limit(2);
-  if(!baixa.error&&baixa.data.length===1)despesa.valor_pago=-cent(baixa.data[0].valor,'baixa bancária')/100;
-  else pendencias.push('Conta paga em '+despesa.pago_em+' — '+despesa.descricao+': valor pago sem baixa comprovada.');
- }
+ const despesas=await consultarDespesasMensais(c.admin,f.empresaId,mes,inicio,fim,pendencias);
  const receitas=[];for(let o=0;;o+=500){const r=await c.admin.from('evolux_receitas').select('id,descricao,data,valor').eq('empresa_id',f.empresaId).eq('natureza','receita').is('cancelado_em',null).gte('data',mes+'-01').lt('data',fim.toISOString().slice(0,10)).order('id').range(o,o+499);if(r.error)throw r.error;receitas.push(...r.data);if(r.data.length<500)break;}
- return NextResponse.json({fechamentos,despesas:[...despesas.filter(d=>d.valor_pago!=null),...repassesMes].sort((a,b)=>String(a.pago_em).localeCompare(String(b.pago_em))||a.id.localeCompare(b.id)),receitas,pendencias,pendenciasCartao,empresa:empresa.data},{headers});
+ return NextResponse.json({fechamentos,despesas,receitas,pendencias,pendenciasCartao,empresa:empresa.data},{headers});
  }catch(e){console.error('Livro de Caixa',e);return NextResponse.json({error:e instanceof Error?e.message:'Falha na consulta do Livro de Caixa. Confira as permissões.'},{status:500,headers});}
 }

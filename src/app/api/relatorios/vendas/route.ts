@@ -23,6 +23,29 @@ export async function GET(req:NextRequest){
  for(let i=0;i<registros.length;i+=100){const ids=registros.slice(i,i+100).map(v=>v.id);
  for(const [t,cols,dest] of [['venda_itens','id,venda_id,produto_id,descricao,quantidade,subtotal,custo_unitario',itens],['venda_pagamentos','id,venda_id,forma,modalidade,valor,taxa_valor,valor_liquido',pagamentos]] as const){for(let o=0;;o+=500){const r=await c.admin.from(t).select(cols).in('venda_id',ids).order('id').range(o,o+499);if(r.error)throw r.error;dest.push(...(r.data as unknown as Record<string,unknown>[]));if(r.data.length<500)break;}}
  }
+ if(req.nextUrl.searchParams.get('taxas')==='1'){
+  const pendentes=pagamentos.filter(p=>p.forma==='cartao'&&p.taxa_valor==null&&p.valor_liquido==null);
+  for(let i=0;i<pendentes.length;i+=100){
+   const lote=pendentes.slice(i,i+100);
+   const ajustes=await c.admin.from('evolux_livro_cartoes_regularizados').select('pagamento_id,valor_bruto,valor_liquido')
+    .eq('empresa_id',f.empresaId).in('pagamento_id',lote.map(p=>String(p.id)));
+   if(ajustes.error){
+    if(['42P01','PGRST205'].includes(ajustes.error.code))break;
+    throw ajustes.error;
+   }
+   const porPagamento=new Map(ajustes.data.map(a=>[a.pagamento_id,a]));
+   for(const p of lote){
+    const ajuste=porPagamento.get(String(p.id));
+    if(!ajuste||ajuste.valor_liquido==null)continue;
+    const bruto=Math.round(Number(p.valor)*100);
+    const liquido=Math.round(Number(ajuste.valor_liquido)*100);
+    if(Math.round(Number(ajuste.valor_bruto)*100)===bruto&&liquido>=0&&liquido<=bruto){
+     p.valor_liquido=liquido/100;
+     p.taxa_valor=(bruto-liquido)/100;
+    }
+   }
+  }
+ }
  async function cadastro(t:string,cols:string){const rows=[];for(let o=0;;o+=500){const r=await c!.admin.from(t).select(cols).eq('empresa_id',f!.empresaId).order('id').range(o,o+499);if(r.error)throw r.error;rows.push(...r.data);if(r.data.length<500)return rows;}}
  const [clientes,turnos,funcionarios]=await Promise.all([cadastro('clientes','id,nome'),cadastro('caixa_turnos','id,numero,funcionario_id,situacao,aberto_em,fechado_em'),cadastro('evolux_funcionarios','id,nome')]);
  const produtos: {id:string;codigo_barras:string|null}[]=[];

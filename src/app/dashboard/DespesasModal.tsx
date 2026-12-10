@@ -6,10 +6,22 @@ import { supabase } from "@/lib/supabase";
 type Categoria = { id: string; nome: string; ativo: boolean; created_at: string };
 
 export default function DespesasModal({ empresaId, onClose }: { empresaId: string; onClose: () => void }) {
+  const [tipo, setTipo] = useState<"despesas"|"receitas">("despesas");
+  return <Categorias key={tipo} empresaId={empresaId} onClose={onClose} tipo={tipo} selecionarTipo={setTipo} />;
+}
+
+function Categorias({empresaId,onClose,tipo,selecionarTipo}:{
+  empresaId:string;
+  onClose:()=>void;
+  tipo:"despesas"|"receitas";
+  selecionarTipo:(tipo:"despesas"|"receitas")=>void;
+}) {
+  const tabela = tipo==="receitas" ? "receita_categorias" : "despesa_categorias";
   const [lista, setLista] = useState<Categoria[]>([]);
   const [pesquisa, setPesquisa] = useState("");
   const [mostrarInativas, setMostrarInativas] = useState(true);
   const [carregando, setCarregando] = useState(true);
+  const [falhaCarga, setFalhaCarga] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
   const [formAberto, setFormAberto] = useState(false);
@@ -19,13 +31,19 @@ export default function DespesasModal({ empresaId, onClose }: { empresaId: strin
   const carregar = useCallback(async () => {
     if (!empresaId) { setErro("Empresa não identificada."); setCarregando(false); return; }
     setCarregando(true);
-    const { data, error } = await supabase.from("despesa_categorias")
+    const { data, error } = await supabase.from(tabela)
       .select("id,nome,ativo,created_at").eq("empresa_id", empresaId).order("nome").limit(1000);
     setCarregando(false);
-    if (error) { setErro("Não foi possível carregar as despesas. Verifique se o SQL foi executado e se você tem permissão. " + error.message); return; }
+    setFalhaCarga(!!error);
+    if (error) {
+      setErro(tipo==="receitas" && ["PGRST205","42P01"].includes(error.code)
+        ? "Aplique o SQL Cadastros - Categorias de receitas no Supabase e reabra esta tela."
+        : "Não foi possível carregar as categorias.");
+      return;
+    }
     setLista((data ?? []) as Categoria[]);
     setErro("");
-  }, [empresaId]);
+  }, [empresaId,tabela,tipo]);
 
   useEffect(() => { void carregar(); }, [carregar]);
   useEffect(() => {
@@ -56,11 +74,11 @@ export default function DespesasModal({ empresaId, onClose }: { empresaId: strin
     if (valor.length < 2 || valor.length > 100) { setErro("Informe uma descrição entre 2 e 100 caracteres."); return; }
     setSalvando(true); setErro("");
     const resultado = editando
-      ? await supabase.from("despesa_categorias").update({ nome: valor }).eq("id", editando.id).eq("empresa_id", empresaId)
-      : await supabase.from("despesa_categorias").insert({ empresa_id: empresaId, nome: valor, ativo: true });
+      ? await supabase.from(tabela).update({ nome: valor }).eq("id", editando.id).eq("empresa_id", empresaId)
+      : await supabase.from(tabela).insert({ empresa_id: empresaId, nome: valor, ativo: true });
     setSalvando(false);
     if (resultado.error) {
-      setErro(resultado.error.code === "23505" ? "Esta despesa já está cadastrada nesta empresa." : "Não foi possível salvar: " + resultado.error.message);
+      setErro(resultado.error.code === "23505" ? "Esta categoria já está cadastrada nesta empresa." : "Não foi possível salvar: " + resultado.error.message);
       return;
     }
     setFormAberto(false); setEditando(null); setNome(""); await carregar();
@@ -69,7 +87,7 @@ export default function DespesasModal({ empresaId, onClose }: { empresaId: strin
   async function alternar(item: Categoria) {
     if (salvando) return;
     setSalvando(true); setErro("");
-    const { error } = await supabase.from("despesa_categorias").update({ ativo: !item.ativo })
+    const { error } = await supabase.from(tabela).update({ ativo: !item.ativo })
       .eq("empresa_id", empresaId).eq("id", item.id);
     setSalvando(false);
     if (error) { setErro("Não foi possível alterar a situação: " + error.message); return; }
@@ -77,24 +95,30 @@ export default function DespesasModal({ empresaId, onClose }: { empresaId: strin
   }
 
   return <div className="ev-desp-overlay" onMouseDown={e => { if (e.target === e.currentTarget && !formAberto && !salvando) onClose(); }}>
-    <section className="ev-desp-window" role="dialog" aria-modal="true" aria-label="Cadastro de Despesas">
-      <header className="ev-desp-head"><div><h2>Cadastro de Despesas</h2><p>Organize as categorias utilizadas nos lançamentos financeiros.</p></div><button type="button" onClick={onClose} aria-label="Fechar janela" disabled={salvando}>×</button></header>
+    <section className="ev-desp-window" role="dialog" aria-modal="true" aria-label="Despesas e Receitas">
+      <header className="ev-desp-head"><div><h2>Despesas e Receitas</h2><p>Organize as categorias utilizadas nos lançamentos financeiros.</p></div><button type="button" onClick={onClose} aria-label="Fechar janela" disabled={salvando}>×</button></header>
+      <div className="ev-desp-controls" role="group" aria-label="Tipo de categoria">
+        <button type="button" aria-pressed={tipo==="despesas"} onClick={()=>selecionarTipo("despesas")} disabled={salvando||formAberto}>Despesas</button>
+        <button type="button" aria-pressed={tipo==="receitas"} onClick={()=>selecionarTipo("receitas")} disabled={salvando||formAberto}>Receitas</button>
+      </div>
       <div className="ev-desp-controls">
-        <label>Pesquisar despesas<input autoFocus value={pesquisa} onChange={e => setPesquisa(e.target.value)} placeholder="Digite o nome da despesa" /></label>
+        <label>Pesquisar categorias<input autoFocus value={pesquisa} onChange={e => setPesquisa(e.target.value)} placeholder="Digite o nome da categoria" /></label>
         <label className="ev-desp-checkbox"><input type="checkbox" checked={mostrarInativas} onChange={e => setMostrarInativas(e.target.checked)} /> Mostrar inativas</label>
       </div>
       {erro && <p className="ev-desp-error" role="alert">{erro}</p>}
       <div className="ev-desp-table"><table><thead><tr><th>Descrição</th><th>Situação</th><th>Ações</th></tr></thead><tbody>
-        {carregando ? <tr><td colSpan={3}>Carregando despesas...</td></tr> : filtradas.length === 0 ? <tr><td colSpan={3}>Nenhuma despesa encontrada.</td></tr> : filtradas.map(item => <tr key={item.id}><td>{item.nome}</td><td><span className={item.ativo ? "ev-desp-active" : "ev-desp-inactive"}>{item.ativo ? "Ativa" : "Inativa"}</span></td><td className="ev-desp-actions"><button type="button" onClick={() => abrirFormulario(item)} disabled={salvando}>Editar</button><button type="button" onClick={() => void alternar(item)} disabled={salvando}>{item.ativo ? "Desativar" : "Ativar"}</button></td></tr>)}
+        {carregando ? <tr><td colSpan={3}>Carregando categorias...</td></tr> : filtradas.length === 0 ? <tr><td colSpan={3}>Nenhuma categoria encontrada.</td></tr> : filtradas.map(item => <tr key={item.id}><td>{item.nome}</td><td><span className={item.ativo ? "ev-desp-active" : "ev-desp-inactive"}>{item.ativo ? "Ativa" : "Inativa"}</span></td><td className="ev-desp-actions"><button type="button" onClick={() => abrirFormulario(item)} disabled={salvando}>Editar</button><button type="button" onClick={() => void alternar(item)} disabled={salvando}>{item.ativo ? "Desativar" : "Ativar"}</button></td></tr>)}
       </tbody></table></div>
-      <footer className="ev-desp-footer"><button type="button" onClick={() => abrirFormulario(null)} disabled={salvando || !empresaId}>+ Nova despesa</button><button type="button" className="primary" onClick={onClose} disabled={salvando}>Fechar</button></footer>
+      <footer className="ev-desp-footer"><button type="button" onClick={() => abrirFormulario(null)} disabled={salvando || carregando || falhaCarga || !empresaId}>+ Nova categoria</button><button type="button" className="primary" onClick={onClose} disabled={salvando}>Fechar</button></footer>
     </section>
-    {formAberto && <div className="ev-desp-overlay ev-desp-nested"><section className="ev-desp-form-window" role="dialog" aria-modal="true" aria-label={editando ? "Editar Despesa" : "Nova Despesa"}>
-      <header className="ev-desp-head"><div><h2>{editando ? "Editar Despesa" : "Nova Despesa"}</h2><p>Informe o nome da categoria.</p></div><button type="button" onClick={() => !salvando && setFormAberto(false)} disabled={salvando} aria-label="Fechar formulário">×</button></header>
-      <form id="ev-desp-form" onSubmit={salvar}><label>Descrição da despesa *<input autoFocus required maxLength={100} value={nome} onChange={e => setNome(e.target.value)} placeholder="Ex.: Aluguel" /></label>{erro && <p className="ev-desp-error" role="alert">{erro}</p>}</form>
+    {formAberto && <div className="ev-desp-overlay ev-desp-nested"><section className="ev-desp-form-window" role="dialog" aria-modal="true" aria-label={editando ? "Editar categoria" : "Nova categoria"}>
+      <header className="ev-desp-head"><div><h2>{editando ? "Editar categoria" : "Nova categoria"}</h2><p>Informe o nome da categoria.</p></div><button type="button" onClick={() => !salvando && setFormAberto(false)} disabled={salvando} aria-label="Fechar formulário">×</button></header>
+      <form id="ev-desp-form" onSubmit={salvar}><label>Nome da categoria *<input autoFocus required maxLength={100} value={nome} onChange={e => setNome(e.target.value)} placeholder={tipo==="despesas"?"Ex.: Aluguel":"Ex.: Prestação de serviços"} /></label>{erro && <p className="ev-desp-error" role="alert">{erro}</p>}</form>
       <footer className="ev-desp-footer"><button type="button" onClick={() => setFormAberto(false)} disabled={salvando}>Cancelar</button><button type="submit" form="ev-desp-form" className="primary" disabled={salvando}>{salvando ? "Salvando..." : "Salvar"}</button></footer>
     </section></div>}
     <style jsx global>{`
+      .ev-desp-controls button{border:1px solid #b9cbe2;border-radius:8px;background:#f0f5fc;color:#10264c;padding:9px 14px;cursor:pointer}
+      .ev-desp-controls button[aria-pressed=true]{background:#0b2454;color:white;border-color:#0b2454}
       .ev-desp-overlay{position:fixed;inset:0;z-index:2600;background:#07162fa8;display:flex;align-items:center;justify-content:center;padding:16px}
       .ev-desp-nested{z-index:2610}.ev-desp-window,.ev-desp-form-window{display:flex;flex-direction:column;width:min(900px,100%);max-height:calc(100dvh - 32px);height:min(670px,calc(100dvh - 32px));overflow:hidden;background:white;border-radius:16px;box-shadow:0 25px 75px #06152c66}
       .ev-desp-form-window{width:min(530px,100%);height:auto}

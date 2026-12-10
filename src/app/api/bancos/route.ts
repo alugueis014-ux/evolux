@@ -38,9 +38,23 @@ async function run(req:NextRequest,write:boolean){await connection();const reply
  let destinoPdv:string|null=null;
  let pdvDisponivel=false;
  let cartoesAutomaticos:boolean|null=null;
+ let destinoCartoes:string|null=null;
+ let destinosSeparados=false;
+ let destinoDebito:string|null=null;
+ let destinosPorModalidade=false;
  const recebiveis=[];
  if(req.nextUrl.searchParams.get('extrato')==='1'){
-  let cfg=await c.admin.from('evolux_banco_destino_pdv').select('banco_id,cartoes_automaticos').eq('empresa_id',f.empresaId).maybeSingle();
+  const completo=await c.admin.from('evolux_banco_destino_pdv').select('banco_id,banco_cartao_id,banco_debito_id,cartoes_automaticos').eq('empresa_id',f.empresaId).maybeSingle();
+  destinosPorModalidade=!completo.error;
+  destinoDebito=completo.data?.banco_debito_id??null;
+  const atual=completo.error&&['42703','PGRST204'].includes(completo.error.code)
+   ? await c.admin.from('evolux_banco_destino_pdv').select('banco_id,banco_cartao_id,cartoes_automaticos').eq('empresa_id',f.empresaId).maybeSingle()
+   : completo;
+  destinosSeparados=!atual.error;
+  destinoCartoes=atual.data?.banco_cartao_id??null;
+  let cfg=atual.error&&['42703','PGRST204'].includes(atual.error.code)
+   ? await c.admin.from('evolux_banco_destino_pdv').select('banco_id,cartoes_automaticos').eq('empresa_id',f.empresaId).maybeSingle()
+   : atual;
   if(cfg.error&&['42703','PGRST204'].includes(cfg.error.code)){
    const legado=await c.admin.from('evolux_banco_destino_pdv').select('banco_id').eq('empresa_id',f.empresaId).maybeSingle();
    if(legado.error)cfg={...cfg,error:legado.error};
@@ -66,4 +80,4 @@ async function run(req:NextRequest,write:boolean){await connection();const reply
    }
   }
  }
- return reply({contas:a.data,movimentos,conciliacoes,conciliacaoDisponivel,semVinculo,recebiveis,destinoPdv,pdvDisponivel,cartoesAutomaticos});}catch(e){console.error(e);return reply({error:'Falha na gestão de bancos'},500);}}
+ return reply({contas:a.data,movimentos,conciliacoes,conciliacaoDisponivel,semVinculo,recebiveis,destinoPdv,destinoCartoes,destinosSeparados,destinoDebito,destinosPorModalidade,pdvDisponivel,cartoesAutomaticos});}catch(e){console.error(e);return reply({error:'Falha na gestão de bancos'},500);}}

@@ -7,6 +7,16 @@ export async function GET(req:NextRequest){
  try{
  const c=await company(req);if(!c)return NextResponse.json({error:'Sessão inválida'},{status:401});
  const f=await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);if(!f||f.papel!=='administrador')return NextResponse.json({error:'Acesso restrito'},{status:403});
+ if(req.nextUrl.searchParams.get('conversoes')==='1'){
+  const r=await c.admin.from('evolux_conversoes_embalagem').select('id,caixa_id,cartela_id,caixas,cartelas_por_caixa,criado_em,estornado_em')
+   .eq('empresa_id',f.empresaId).order('criado_em',{ascending:false}).order('id',{ascending:false}).limit(100);
+  if(r.error)return NextResponse.json({error:'Histórico indisponível. Confira o SQL de seleção automática e estorno.'},{status:503});
+  const ids=[...new Set(r.data.flatMap(item=>[item.caixa_id,item.cartela_id]))];
+  const produtos=ids.length?await c.admin.from('produtos').select('id,descricao').eq('empresa_id',f.empresaId).in('id',ids):null;
+  if(produtos?.error)throw produtos.error;
+  const nomes=new Map(produtos?.data?.map(item=>[item.id,item.descricao]));
+  return NextResponse.json({conversoes:r.data.map(item=>({...item,caixa:nomes.get(item.caixa_id),cartela:nomes.get(item.cartela_id)}))},{headers:{'Cache-Control':'no-store'}});
+ }
  const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
  const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
  if(!url||!key)throw new Error('Configuração Supabase ausente');
@@ -25,19 +35,25 @@ export async function POST(req:NextRequest) {
   const f = await validarSessaoFuncionario(req,c.user.id,c.admin,c.links);
   if (!f || f.papel !== 'administrador') return NextResponse.json({error:'Acesso restrito'},{status:403});
   const b = await req.json();
+  const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+  if(b.acao==='estornar_conversao'){
+   if(typeof b.id!=='string'||!uuid.test(b.id))return NextResponse.json({error:'Conversão inválida.'},{status:400});
+   const {error}=await c.admin.rpc('evolux_estornar_conversao_embalagem',{p_empresa:f.empresaId,p_operador:f.funcionarioId,p_id:b.id});
+   if(error)return NextResponse.json({error:error.code==='P0001'?error.message:'Estorno indisponível. Confira o SQL de seleção automática e estorno.'},{status:400});
+   return NextResponse.json({ok:true});
+  }
   if (b.acao === 'converter_embalagem') {
-   const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-   if (b.conferido !== true || ![b.id,b.caixa,b.cartela,b.lote].every(v => typeof v === 'string' && uuid.test(v))
+   if (![b.id,b.caixa,b.cartela].every(v => typeof v === 'string' && uuid.test(v))
        || !Number.isInteger(b.caixas) || b.caixas < 1 || b.caixas > 10000
        || !Number.isInteger(b.fator) || b.fator < 1 || b.fator > 1000) {
     return NextResponse.json({error:'Confira os cadastros, o lote e as quantidades.'},{status:400});
    }
-   const {error} = await c.admin.rpc('evolux_converter_embalagem',{
+   const {error} = await c.admin.rpc('evolux_converter_embalagem_automatica',{
     p_empresa:f.empresaId,p_operador:f.funcionarioId,p_id:b.id,p_caixa:b.caixa,p_cartela:b.cartela,
-    p_lote:b.lote,p_caixas:b.caixas,p_fator:b.fator
+    p_caixas:b.caixas,p_fator:b.fator
    });
    if (error) {
-    const mensagem = error.code === 'PGRST202' ? 'Aplique o SQL Estoque - Conversão de embalagens.'
+    const mensagem = error.code === 'PGRST202' ? 'Aplique o SQL Estoque - Selecao automatica de lote e estorno de conversao.'
       : error.code === 'P0001' ? error.message : 'Não foi possível registrar a conversão. Tente novamente.';
     console.error('[Conversão de embalagens]',error);
     return NextResponse.json({error:mensagem},{status:400});
