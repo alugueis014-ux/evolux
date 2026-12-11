@@ -21,8 +21,26 @@ export async function POST(req:NextRequest){
   }
   if(b.acao==='finalizar'){
    const a=b.args;
-   if(!uuid(b.id)||!a||a.p_empresa_id!==f.empresaId||!uuid(a.p_caixa_turno_id)||!uuid(a.p_chave_operacao))return fail('Operação inválida.',400,'P0001');
-   const {data,error}=await c.admin.rpc('evolux_finalizar_venda_autorizada',{p_empresa_id:f.empresaId,p_caixa_turno_id:a.p_caixa_turno_id,p_cliente_id:a.p_cliente_id,p_chave_operacao:a.p_chave_operacao,p_itens:a.p_itens,p_pagamentos:a.p_pagamentos,p_desconto:a.p_desconto,p_usuario:c.user.id,p_operador:f.funcionarioId,p_autorizacao:b.id});
+   if(!a||a.p_empresa_id!==f.empresaId||!uuid(a.p_caixa_turno_id)||!uuid(a.p_chave_operacao))return fail('Operação inválida.',400,'P0001');
+   let autorizacao=b.id;
+   if(!uuid(autorizacao)){
+    if(autorizacao!=null)return fail('Operação inválida.',400,'P0001');
+    const regras=await c.admin.from('evolux_configuracoes_vendas').select('permitir_sem_estoque,vendedores_sem_estoque,autorizado_por').eq('empresa_id',f.empresaId).maybeSingle();
+    if(regras.error&&!['PGRST205','42703'].includes(regras.error.code))return fail('Falha ao consultar a permissão de estoque.',503,'P0001');
+    const regra=regras.data;
+    if(!regra?.permitir_sem_estoque||!regra.vendedores_sem_estoque.includes(f.funcionarioId)||!regra.autorizado_por)
+      return fail('Autorização do administrador necessária.',403,'AUTORIZACAO_NECESSARIA');
+    if(!Array.isArray(a.p_itens)||a.p_itens.some((i:{variacao_id?:string})=>!i||i.variacao_id))return fail('Itens inválidos.',400,'P0001');
+    const {data:d,error:de}=await c.admin.rpc('evolux_dados_autorizacao_estoque',{p_empresa:f.empresaId,p_turno:a.p_caixa_turno_id,p_operador:f.funcionarioId,p_usuario:c.user.id,p_itens:a.p_itens.map((i:{produto_id:string;quantidade:number})=>({id:i.produto_id,quantidade:i.quantidade}))});
+    if(de)return fail(de.message,409,de.code);
+    const {data:r,error:re}=await c.admin.from('evolux_autorizacoes_remotas').insert({
+      empresa_id:f.empresaId,operador_id:f.funcionarioId,usuario_auth_id:c.user.id,administrador_id:regra.autorizado_por,
+      operacao:'vender_sem_estoque',referencia:a.p_chave_operacao,dados:d,status:'aprovada',decidida_em:new Date().toISOString(),por_configuracao:true
+    }).select('id').single();
+    if(re||!r)return fail('Falha ao registrar a permissão de estoque.',503,'P0001');
+    autorizacao=r.id;
+   }
+   const {data,error}=await c.admin.rpc('evolux_finalizar_venda_autorizada',{p_empresa_id:f.empresaId,p_caixa_turno_id:a.p_caixa_turno_id,p_cliente_id:a.p_cliente_id,p_chave_operacao:a.p_chave_operacao,p_itens:a.p_itens,p_pagamentos:a.p_pagamentos,p_desconto:a.p_desconto,p_usuario:c.user.id,p_operador:f.funcionarioId,p_autorizacao:autorizacao});
    if(error)return fail(error.message,409,error.code);
    return NextResponse.json({data});
   }

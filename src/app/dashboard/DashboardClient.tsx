@@ -31,6 +31,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 const FornecedoresModal = dynamic(() => import("./FornecedoresModal"));
+const ConfiguracoesVendas = dynamic(() => import("./ConfiguracoesVendas"));
 const CertificadoDigital = dynamic(() => import("./CertificadoDigital"));
 const NotasSefaz = dynamic(() => import("./NotasSefaz"));
 const ImportarXmlModal = dynamic(() => import("./ImportarXmlModal"));
@@ -352,6 +353,7 @@ export default function Dashboard() {
   const [usuariosAberto, setUsuariosAberto] = useState(false);
   const [importacaoXmlAberta, setImportacaoXmlAberta] = useState(false);
   const [notasEntradaAbertas, setNotasEntradaAbertas] = useState(false);
+  const [configuracoesAbertas,setConfiguracoesAbertas]=useState(false);
   const [certificadoAberto,setCertificadoAberto]=useState(false);
   const [notasSefazAberto,setNotasSefazAberto]=useState(false);
   const [xmlSefaz,setXmlSefaz]=useState<File>();
@@ -894,6 +896,7 @@ export default function Dashboard() {
       ["Relatório de taxas de cartões","file",()=>void abrirRelatorio("gerencial:taxas")],
     ]],
     ["Gestão",[
+      ["Configurações do sistema","file",()=>setConfiguracoesAbertas(true)],
       ["Certificado digital","file",()=>setCertificadoAberto(true)],
       ["Backup de cadastros","cloud",()=>setBackupAberto(true)],
       ["Dados da empresa","home",()=>abrirJanela("empresa")],
@@ -1120,6 +1123,7 @@ export default function Dashboard() {
       </div>
     </section></div>}
     {notasEntradaAbertas && <NotasEntradaModal empresaId={empresaId} onClose={()=>setNotasEntradaAbertas(false)} />}
+    {configuracoesAbertas && <ConfiguracoesVendas token={tokenGestao} fechar={()=>setConfiguracoesAbertas(false)}/>}
     {certificadoAberto && <CertificadoDigital token={tokenGestao} fechar={()=>setCertificadoAberto(false)}/>}
     {notasSefazAberto && <NotasSefaz token={tokenGestao} fechar={()=>setNotasSefazAberto(false)} abrir={arquivo=>{setXmlSefaz(arquivo);setNotasSefazAberto(false);setImportacaoXmlAberta(true);}}/>}
     {importacaoXmlAberta && <ImportarXmlModal arquivoInicial={xmlSefaz} onCadastrar={(dados,onSaved,onCancel)=>{setOrigemXml({fornecedorId:dados.fornecedorId,codigo:dados.codigo,onSaved,onCancel});setEditandoId(null);setAbaProduto("dados");setVencimento("");setFormErro("");setFormProduto({...formInicial,descricao:dados.descricao,codigo_barras:dados.ean,unidade:dados.unidade,preco_custo:dados.custo,preco_custo_st:dados.custoSt});setCadastroAberto(true);}} onClose={() => {setImportacaoXmlAberta(false);setXmlSefaz(undefined);}} />}

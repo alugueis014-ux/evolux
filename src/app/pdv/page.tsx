@@ -1660,10 +1660,12 @@ export default function PDV() {
       const normal=centavos(crediario)>0?await (async()=>{const sessionToken=await tokenCrediario();const r=await fetchGuia("/api/crediario",{method:"POST",headers:{Authorization:`Bearer ${sessionToken}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"venda",args,valor:centavos(crediario)/100,vencimento:vencimentoCrediario,parcelas:numeroParcelas})});const d=await r.json();return {data:d.data,error:r.ok?null:{message:d.error,code:d.codigo,details:"",hint:""}};})():await supabase.rpc(vendaComGrade ? "evolux_finalizar_venda_grade" : "evolux_finalizar_venda",args);
       let data=normal.data;
       let error: { message: string; code?: string; details: string; hint: string } | null = normal.error;
-      if(!vendaComGrade && !centavos(crediario) && autorizacao && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
+      if(!vendaComGrade && !centavos(crediario) && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
         const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Sessão expirada.");
-        const r=await fetchGuia("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao.id,args})});
-        const d=await r.json();if(!r.ok){error={message:d.error||"Falha na venda autorizada",code:d.codigo,details:"",hint:""};}else {data=d.data;error=null;}
+        const r=await fetchGuia("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao?.id,args})});
+        const d=await r.json();
+        if(r.ok){data=d.data;error=null;}
+        else if(d.codigo!=="AUTORIZACAO_NECESSARIA"){error={message:d.error||"Falha na venda autorizada",code:d.codigo,details:"",hint:""};}
       }
       if(error){
         // Erros de regra de negócio retornam sem gravar a venda: é seguro corrigir.
@@ -1697,7 +1699,12 @@ export default function PDV() {
       if(rejeicaoConfirmada){
         setOperacaoEnviada(false);
         estoqueAutorizacao.current=null;
-        if(!vendaComGrade && /estoque insuficiente/i.test(mensagem)){setErroPagamento(mensagem);void pedirAutorizacao("vender_sem_estoque");return;}
+        if(!vendaComGrade && /estoque insuficiente/i.test(mensagem)){
+          const regras=await consultarRegrasVenda().catch(()=>null);
+          setErroPagamento(regras?.semEstoque===false?"Venda sem estoque desativada nas configurações da empresa.":mensagem);
+          if(regras?.semEstoque!==false)void pedirAutorizacao("vender_sem_estoque");
+          return;
+        }
         // Preserva a chave e o controle reservado após rejeição confirmada.
         setErroPagamento(mensagem + ". Corrija os itens ou valores e tente novamente.");
       }else{
@@ -1796,6 +1803,12 @@ export default function PDV() {
     try{await cancelarControle();}catch(e){setErro(e instanceof Error?e.message:"Falha ao cancelar controle.");return;}
     limparPagamentoVenda();setCarrinho([]);setBusca("");setItemSelecionado(null);setProdutoPendente(null);setTelaVenda(false);
   }
+  async function consultarRegrasVenda(){
+    const token=await tokenCrediario();
+    const r=await fetchGuia("/api/configuracoes-vendas?pdv=1",{headers:{Authorization:"Bearer "+token},cache:"no-store"});
+    return r.ok ? await r.json() as {remover:boolean;semEstoque:boolean} : null;
+  }
+
   async function removerSelecionado(id = itemSelecionado){
     if(operacaoEnviada||pinAcao||pinProcessando)return;
     if(!id){setErro("Selecione o produto lançado antes de apagar.");return;}
@@ -1804,7 +1817,9 @@ export default function PDV() {
     setErro("");
     // O perfil vem da sessão de funcionário já validada na entrada do PDV.
     // Falha ou perfil desconhecido nunca libera exclusão direta.
-    if(perfilFuncionario!=="administrador"){
+    const permissao=perfilFuncionario==="vendedor"?await consultarRegrasVenda().catch(()=>null):null;
+    if(operacaoEnviada||finalizandoRef.current)return;
+    if(perfilFuncionario!=="administrador"&&!permissao?.remover){
       await pedirAutorizacao("apagar",id);
       return;
     }
