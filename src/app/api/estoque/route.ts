@@ -25,7 +25,7 @@ export async function GET(req:NextRequest){
  const solicitado=Number(req.nextUrl.searchParams.get('dias')||30),dias=[7,30,90,180].includes(solicitado)?solicitado:30;
  const inicio=new Date(Date.now()-dias*86400000).toISOString();for(let o=0;;o+=50){const v=await c.admin.from('vendas').select('id').eq('empresa_id',f.empresaId).eq('situacao','concluida').gte('criada_em',inicio).order('id').range(o,o+49);if(v.error)throw v.error;if(v.data.length){for(let i=0;;i+=500){const r=await c.admin.from('venda_itens').select('produto_id,quantidade').in('venda_id',v.data.map(x=>x.id)).order('id').range(i,i+499);if(r.error)throw r.error;for(const x of r.data)vendidos[x.produto_id]=(vendidos[x.produto_id]||0)+Number(x.quantidade);if(r.data.length<500)break;}}if(v.data.length<50)break;}}}catch(e){console.error('[Estoque histórico]',e);erroHistorico='Histórico de vendas indisponível.';}
  return NextResponse.json({produtos,lotes,erroLotes,vendidos,erroHistorico},{headers:{'Cache-Control':'no-store'}});
- }catch(e){unstable_rethrow(e);console.error('[Estoque]',e);return NextResponse.json({error:'Falha ao consultar estoque ('+(typeof e==='object'&&e!==null&&'code' in e?String(e.code):'configuração ou conexão')+')'},{status:500});}
+ }catch(e){unstable_rethrow(e);console.error('[Estoque]',e);const codigo=typeof e==='object'&&e!==null&&'code' in e?String(e.code):'';const error=codigo==='42501'?'Permissão de leitura do estoque ausente. Aplique o SQL Produtos - Permissao de consulta de estoque.sql no banco.':'Falha ao consultar estoque ('+(codigo||'configuração ou conexão')+')';return NextResponse.json({error},{status:500});}
 }
 export async function POST(req:NextRequest) {
  try {
