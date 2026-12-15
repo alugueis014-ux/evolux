@@ -63,7 +63,10 @@ export default function VincularItensXml({empresaId,fornecedorId,itens,itensCons
   const literal=t.replace(/[%_\\]/g,c=>"\\"+c);
   const aliases=ids.length?await db.from("produto_eans_adicionais").select("produto_id,codigo_barras").eq("empresa_id",empresaId).in("produto_id",ids):eanValido(t)?await db.from("produto_eans_adicionais").select("produto_id,codigo_barras").eq("empresa_id",empresaId).eq("codigo_barras",t):{data:[],error:null};
   if(aliases.error&&!["42P01","PGRST205"].includes(aliases.error.code))throw Error(aliases.error.message);
-  const [p,v]=await Promise.all([ids.length?base().in("id",ids):exato?base().eq("codigo_barras",t):/^\d+$/.test(t)?base().eq("codigo_barras",t):base().ilike("descricao","%"+literal+"%").order("descricao").limit(50),ids.length?vb().in("produto_id",ids):vb().eq("codigo_barras",t)]);
+  const [p,v]=await Promise.all([
+   ids.length?base().in("id",ids):exato?base().eq("codigo_barras",t):/^\d+$/.test(t)?base().eq("codigo_barras",t):base().ilike("descricao","%"+literal+"%").order("descricao").limit(50),
+   ids.length?vb().in("produto_id",ids):exato||/^\d+$/.test(t)?vb().eq("codigo_barras",t):vb().ilike("descricao","%"+literal+"%").order("descricao").limit(50)
+  ]);
   if(p.error||v.error)throw Error((p.error||v.error)?.message);
   const pais=[...new Set([...(v.data||[]),...(aliases.data||[])].map(x=>x.produto_id))];
   const extras=pais.length?await base().in("id",pais):{data:[],error:null};

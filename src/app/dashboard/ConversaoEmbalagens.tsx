@@ -48,7 +48,7 @@ export default function ConversaoEmbalagens({dados,erro,token,fechar,atualizar}:
  const quantidadesValidas=Number.isInteger(quantidade)&&quantidade>=1&&quantidade<=10000
   && Number.isInteger(unidades)&&unidades>=1&&unidades<=1000;
  const cabeNoEstoque=!!caixa&&quantidade<=Number(caixa.estoque_atual);
- const podeSalvar=!!caixa&&!!cartela&&quantidadesValidas&&cabeNoEstoque&&!erro&&!dados?.erroLotes;
+ const podeSalvar=!!caixa&&!!cartela&&quantidadesValidas&&cabeNoEstoque&&!erro;
 
  async function converter(e:FormEvent<HTMLFormElement>) {
   e.preventDefault();
@@ -67,7 +67,7 @@ export default function ConversaoEmbalagens({dados,erro,token,fechar,atualizar}:
    });
    const resultado=await resposta.json();
    if (!resposta.ok) throw Error(resultado.error||'Falha ao registrar a conversão.');
-   setSucesso(`Conversão registrada. Saíram ${quantidade} caixa(s) e entraram ${quantidade*unidades} cartela(s).`);
+   setSucesso(`Conversão registrada. Saíram ${quantidade} caixa(s) e entraram ${quantidade*unidades} unidade(s).`);
    void atualizar();
   } catch (erro) {
    setFalha(erro instanceof Error?erro.message:'Falha ao registrar a conversão.');
@@ -121,31 +121,31 @@ export default function ConversaoEmbalagens({dados,erro,token,fechar,atualizar}:
     {sucesso&&<p role="status">{sucesso}</p>}
     {!historico.length&&<p>Nenhuma conversão registrada.</p>}
     <ul className="ev-conversao-historico">{historico.map(item=><li key={item.id}>
-     <div><strong>{item.caixa||'Caixa'} → {item.cartela||'Cartela'}</strong>
-      <small>{new Date(item.criado_em).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})} · {item.caixas} caixa(s) → {item.caixas*item.cartelas_por_caixa} cartela(s)</small></div>
+     <div><strong>{item.caixa||'Caixa'} → {item.cartela||'Unidade'}</strong>
+      <small>{new Date(item.criado_em).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})} · {item.caixas} caixa(s) → {item.caixas*item.cartelas_por_caixa} unidade(s)</small></div>
      {item.estornado_em?<strong>Desfeita</strong>:<button type="button" className="ev-conversao-estornar" disabled={ocupado}
       onClick={()=>{if(window.confirm('Desfazer esta conversão e reverter os estoques?'))void consultarHistorico(item.id);}}>Desfazer conversão</button>}
     </li>)}</ul>
     <button type="button" disabled={ocupado} onClick={()=>{setHistorico(null);setFalha('');setSucesso('');operacao.current=null;}}>Voltar à conversão</button>
    </div> : <form ref={formulario} onSubmit={converter}>
     <div className="ev-conversao-corpo">
-     {(erro||dados?.erroLotes)&&<p role="alert">{erro||dados?.erroLotes}</p>}
+     {erro&&<p role="alert">{erro}</p>}
      {!dados&&!erro&&<p role="status">Carregando estoque…</p>}
      {sucesso ? <p role="status">{sucesso}</p> : <fieldset disabled={ocupado||!dados}>
       <div className="ev-conversao-grade">
        <SelecionarProduto titulo="Caixa que sai" produtos={produtos.filter(p=>p.id!==destino)} selecionado={caixa}
         disabled={ocupado} selecionar={id=>{setOrigem(id);}}/>
-       <SelecionarProduto titulo="Cartela que entra" produtos={produtos.filter(p=>p.id!==origem)} selecionado={cartela}
+       <SelecionarProduto titulo="Unidade que entra" produtos={produtos.filter(p=>p.id!==origem)} selecionado={cartela}
         disabled={ocupado} selecionar={id=>{setDestino(id);}}/>
        <div className="ev-conversao-grade">
         <label>Caixas a abrir<input type="number" min="1" max="10000" step="1" value={caixas} onChange={e=>{setCaixas(e.target.value);}}/></label>
-        <label>Cartelas por caixa<input type="number" min="1" max="1000" step="1" value={fator} onChange={e=>{setFator(e.target.value);}}/></label>
+        <label>Unidades por caixa<input type="number" min="1" max="1000" step="1" value={fator} onChange={e=>{setFator(e.target.value);}}/></label>
        </div>
       </div>
       {caixa&&quantidadesValidas&&!cabeNoEstoque&&<p role="alert">A quantidade informada excede o estoque da caixa.</p>}
       {caixa&&cartela&&quantidadesValidas&&<div className="ev-conversao-resumo">
        <span>Saída <strong>{quantidade} caixa(s)</strong></span>
-       <span>Entrada <strong>{quantidade*unidades} cartela(s)</strong></span>
+       <span>Entrada <strong>{quantidade*unidades} unidade(s)</strong></span>
       </div>}
      </fieldset>}
      {falha&&<p role="alert">{falha}</p>}

@@ -42,11 +42,11 @@ export function carregarProdutosAtivos(db: SupabaseClient, empresaId: string, ca
 }
 
 // Busca sob demanda, sempre restrita à empresa. Código numérico exato tem prioridade.
-export async function pesquisarProdutos(db: SupabaseClient, empresaId: string, termo: string, ativos = true, limite: number | null = 50, comFornecedor = false) {
+export async function pesquisarProdutos(db: SupabaseClient, empresaId: string, termo: string, ativos = true, limite: number | null = 50, comFornecedor = false, incluirArquivados = false) {
   const t = termo.trim();
   if (!t) return [];
-  const campos = 'id,codigo,codigo_barras,descricao,preco_custo,preco_custo_st,preco_venda,estoque_atual,ativo';
-  const base = () => { const q = db.from('produtos').select(campos).eq('empresa_id', empresaId); return ativos ? q.eq('ativo', true) : q; };
+  const campos = 'id,codigo,codigo_barras,descricao,preco_custo,preco_custo_st,preco_venda,estoque_atual,ativo,arquivado_em';
+  const base = () => { let q = db.from('produtos').select(campos).eq('empresa_id', empresaId); if(!incluirArquivados)q=q.is('arquivado_em',null); return ativos ? q.eq('ativo', true) : q; };
   const literal = (v: string) => '"' + v.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
   const numero = /^\d+$/.test(t) && Number.isSafeInteger(Number(t)) && Number(t)<=2147483647;
   const sinal = AbortSignal.timeout(30000);

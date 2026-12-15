@@ -1,4 +1,3 @@
-import {createClient} from '@supabase/supabase-js';
 import {NextRequest,NextResponse} from 'next/server';
 import {unstable_rethrow} from 'next/navigation';
 import {company} from '@/lib/funcionarios-server';
@@ -17,14 +16,14 @@ export async function GET(req:NextRequest){
   const nomes=new Map(produtos?.data?.map(item=>[item.id,item.descricao]));
   return NextResponse.json({conversoes:r.data.map(item=>({...item,caixa:nomes.get(item.caixa_id),cartela:nomes.get(item.cartela_id)}))},{headers:{'Cache-Control':'no-store'}});
  }
- const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
- const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
- if(!url||!key)throw new Error('Configuração Supabase ausente');
- const db=createClient(url,key,{global:{headers:{Authorization:req.headers.get('authorization')!}},auth:{persistSession:false,autoRefreshToken:false}});
- const produtos=[];for(let o=0;;o+=500){const r=await db.from('produtos').select('id,codigo,descricao,codigo_barras,estoque_atual,preco_custo').eq('empresa_id',f.empresaId).eq('ativo',true).order('id').range(o,o+499);if(r.error)throw r.error;produtos.push(...r.data);if(r.data.length<500)break;}
+ // A rota já validou que a pessoa é administradora. Use o cliente de servidor
+ // também na leitura para evitar que políticas RLS do usuário bloqueiem o refresh
+ // após a conversão, que é gravada pelo service role.
+ const produtos=[];for(let o=0;;o+=500){const r=await c.admin.from('produtos').select('id,codigo,descricao,codigo_barras,estoque_atual,preco_custo,preco_venda').eq('empresa_id',f.empresaId).eq('ativo',true).order('id').range(o,o+499);if(r.error)throw r.error;produtos.push(...r.data);if(r.data.length<500)break;}
  const lotes=[];let erroLotes='';try{for(let o=0;;o+=500){const r=await c.admin.from('evolux_lotes_validade').select('id,produto_id,lote,validade,quantidade').eq('empresa_id',f.empresaId).order('id').range(o,o+499);if(r.error){erroLotes='Controle de validade indisponível. Verifique a instalação do SQL.';break;}lotes.push(...r.data);if(r.data.length<500)break;}}catch(e){console.error('[Estoque lotes]',e);erroLotes='Controle de validade indisponível.';}
  const vendidos:Record<string,number>={};let erroHistorico='';try{if(req.nextUrl.searchParams.get('historico')==='1'){
- const inicio=new Date(Date.now()-30*86400000).toISOString();for(let o=0;;o+=50){const v=await db.from('vendas').select('id').eq('empresa_id',f.empresaId).eq('situacao','concluida').gte('criada_em',inicio).order('id').range(o,o+49);if(v.error)throw v.error;if(v.data.length){for(let i=0;;i+=500){const r=await db.from('venda_itens').select('produto_id,quantidade').in('venda_id',v.data.map(x=>x.id)).order('id').range(i,i+499);if(r.error)throw r.error;for(const x of r.data)vendidos[x.produto_id]=(vendidos[x.produto_id]||0)+Number(x.quantidade);if(r.data.length<500)break;}}if(v.data.length<50)break;}}}catch(e){console.error('[Estoque histórico]',e);erroHistorico='Histórico de vendas indisponível.';}
+ const solicitado=Number(req.nextUrl.searchParams.get('dias')||30),dias=[7,30,90,180].includes(solicitado)?solicitado:30;
+ const inicio=new Date(Date.now()-dias*86400000).toISOString();for(let o=0;;o+=50){const v=await c.admin.from('vendas').select('id').eq('empresa_id',f.empresaId).eq('situacao','concluida').gte('criada_em',inicio).order('id').range(o,o+49);if(v.error)throw v.error;if(v.data.length){for(let i=0;;i+=500){const r=await c.admin.from('venda_itens').select('produto_id,quantidade').in('venda_id',v.data.map(x=>x.id)).order('id').range(i,i+499);if(r.error)throw r.error;for(const x of r.data)vendidos[x.produto_id]=(vendidos[x.produto_id]||0)+Number(x.quantidade);if(r.data.length<500)break;}}if(v.data.length<50)break;}}}catch(e){console.error('[Estoque histórico]',e);erroHistorico='Histórico de vendas indisponível.';}
  return NextResponse.json({produtos,lotes,erroLotes,vendidos,erroHistorico},{headers:{'Cache-Control':'no-store'}});
  }catch(e){unstable_rethrow(e);console.error('[Estoque]',e);return NextResponse.json({error:'Falha ao consultar estoque ('+(typeof e==='object'&&e!==null&&'code' in e?String(e.code):'configuração ou conexão')+')'},{status:500});}
 }
@@ -54,7 +53,9 @@ export async function POST(req:NextRequest) {
    });
    if (error) {
     const mensagem = error.code === 'PGRST202' ? 'Aplique o SQL Estoque - Selecao automatica de lote e estorno de conversao.'
-      : error.code === 'P0001' ? error.message : 'Não foi possível registrar a conversão. Tente novamente.';
+      : error.code === 'P0001' ? error.message
+      : error.code === '42501' ? 'O banco recusou a atualização do estoque. Confira as permissões do SQL da conversão.'
+      : error.message ? `Falha ao registrar a conversão: ${error.message}` : 'Não foi possível registrar a conversão. Tente novamente.';
     console.error('[Conversão de embalagens]',error);
     return NextResponse.json({error:mensagem},{status:400});
    }

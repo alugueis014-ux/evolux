@@ -190,12 +190,15 @@ export default function PDV() {
   const [consultaProdutosAberta,setConsultaProdutosAberta]=useState(false);
   const [consultaProdutosBusca,setConsultaProdutosBusca]=useState("");
   const [consultaProdutosLista,setConsultaProdutosLista]=useState<Produto[]>([]);
-  const [consultaProdutosCarregando]=useState(false);
+  const [consultaProdutosCarregando,setConsultaProdutosCarregando]=useState(false);
+  const [consultaProdutosConcluida,setConsultaProdutosConcluida]=useState(false);
   const [consultaProdutosErro,setConsultaProdutosErro]=useState("");
   async function abrirConsultaProdutos(){
     setConsultaProdutosAberta(true);
     setConsultaProdutosBusca("");
     setConsultaProdutosLista([]);
+    setConsultaProdutosCarregando(false);
+    setConsultaProdutosConcluida(false);
     setConsultaProdutosErro("");
   }
   const consultaProdutosFiltrados=consultaProdutosLista.filter(p=>{
@@ -1537,7 +1540,50 @@ export default function PDV() {
   usePesquisaLocal(buscaRapida,modalCliente&&abaBuscaRapida==="produtos",setResultadosRapidos);
   usePesquisaLocal(trocaPDVCatalogoFiltro,trocaPDVCatalogoAberto,setResultadosCatalogo);
   usePesquisaLocal(trocaBuscaProduto,trocaSugestoesAbertas,setResultadosTroca);
-  usePesquisaLocal(consultaProdutosBusca,consultaProdutosAberta,setConsultaProdutosLista);
+  useEffect(()=>{
+    let ativo=true;
+    const termo=consultaProdutosBusca.trim();
+    setConsultaProdutosLista([]);
+    setConsultaProdutosErro("");
+    if(!consultaProdutosAberta||!termo||!empresaId||!supabase){setConsultaProdutosCarregando(false);setConsultaProdutosConcluida(false);return;}
+    setConsultaProdutosCarregando(true);
+    setConsultaProdutosConcluida(false);
+    const timer=setTimeout(()=>{void (async()=>{
+      try{
+        const base=await pesquisarProdutos(supabase,empresaId,termo,true,50) as Produto[];
+        const descricaoBusca=termo.replace(/[\\%_]/g,c=>"\\"+c);
+        const [porDescricao,porCodigo]=await Promise.all([
+          supabase.from("produto_variacoes").select("id,produto_id,descricao,atributos,codigo_barras,estoque_atual,ativo").eq("empresa_id",empresaId).eq("ativo",true).ilike("descricao",`%${descricaoBusca}%`).limit(100),
+          supabase.from("produto_variacoes").select("id,produto_id,descricao,atributos,codigo_barras,estoque_atual,ativo").eq("empresa_id",empresaId).eq("ativo",true).eq("codigo_barras",termo).limit(100)
+        ]);
+        if(porDescricao.error)throw Error(porDescricao.error.message);
+        if(porCodigo.error)throw Error(porCodigo.error.message);
+        const variacoes=new Map<string,typeof porDescricao.data[number]>();
+        for(const v of [...porDescricao.data,...porCodigo.data])variacoes.set(v.id,v);
+        const idsBase=[...new Set(base.map(p=>p.id))];
+        if(idsBase.length){
+          const porProduto=await supabase.from("produto_variacoes").select("id,produto_id,descricao,atributos,codigo_barras,estoque_atual,ativo").eq("empresa_id",empresaId).eq("ativo",true).in("produto_id",idsBase).order("id").limit(500);
+          if(porProduto.error)throw Error(porProduto.error.message);
+          for(const v of porProduto.data)variacoes.set(v.id,v);
+        }
+        const idsPais=[...new Set([...variacoes.values()].map(v=>v.produto_id))];
+        const pais=idsPais.length?await supabase.from("produtos").select("id,codigo,descricao,codigo_barras,preco_venda,estoque_atual,ativo").eq("empresa_id",empresaId).in("id",idsPais):{data:[],error:null};
+        if(pais.error)throw Error(pais.error.message);
+        const paisPorId=new Map(pais.data.map(p=>[p.id,p]));
+        const produtosGrade=[...variacoes.values()].flatMap(v=>{
+          const pai=paisPorId.get(v.produto_id);
+          if(!pai||!pai.ativo)return [];
+          const detalhe=v.descricao||Object.entries((v.atributos||{}) as Record<string,string>).map(([chave,valor])=>`${chave}: ${valor}`).join(" · ")||"Variação";
+          return [{id:`grade-${v.id}`,produto_principal_id:v.produto_id,codigo:pai.codigo,descricao:`${pai.descricao} · ${detalhe}`,codigo_barras:v.codigo_barras,preco_venda:Number(pai.preco_venda||0),estoque_atual:Number(v.estoque_atual||0),ativo:Boolean(v.ativo)} as Produto];
+        });
+        const paisComGrade=new Set(produtosGrade.map(p=>p.produto_principal_id));
+        const resultados=[...base.filter(p=>!paisComGrade.has(p.id)),...produtosGrade];
+        if(ativo)setConsultaProdutosLista(resultados.slice(0,100));
+      }catch(e){if(ativo)setConsultaProdutosErro(e instanceof Error?e.message:"Não foi possível pesquisar os produtos.");}
+      finally{if(ativo){setConsultaProdutosCarregando(false);setConsultaProdutosConcluida(true);}}
+    })();},250);
+    return()=>{ativo=false;clearTimeout(timer);};
+  },[consultaProdutosBusca,consultaProdutosAberta,empresaId]);
   const leituraOcupada=useRef(false);
   async function confirmarBuscaVenda(termo:string, direto=false){
     if (leituraOcupada.current || avisoProdutoRef.current?.open || !supabase || !empresaId) return;
@@ -2320,20 +2366,21 @@ export default function PDV() {
           <strong style={{fontSize:20}}>Consulta de Produtos</strong>
           <button type="button" onClick={()=>setConsultaProdutosAberta(false)} aria-label="Fechar consulta de produtos" style={{color:"#fff",background:"#ffffff20",border:"1px solid #ffffff55",borderRadius:8,padding:"8px 12px",cursor:"pointer"}}>×</button>
         </header>
-        <div style={{padding:20,overflowY:"auto"}}>
-          <label style={{display:"grid",gap:7,fontWeight:700,color:"#193c6b"}}>Buscar produto
-            <input autoFocus value={consultaProdutosBusca} onChange={e=>setConsultaProdutosBusca(e.target.value)} placeholder="Nome, código interno ou código de barras" style={{width:"100%",boxSizing:"border-box",border:"1px solid #cbd9e9",borderRadius:9,padding:13,fontSize:15}}/>
+        <div style={{padding:20,overflowY:"auto",display:"grid",alignContent:"start",gap:12}} aria-busy={consultaProdutosCarregando}>
+          <label style={{display:"grid",gap:8,fontWeight:700,color:"#193c6b"}}>Buscar produto
+            <input autoFocus value={consultaProdutosBusca} onChange={e=>{const valor=e.target.value;setConsultaProdutosBusca(valor);setConsultaProdutosLista([]);setConsultaProdutosErro("");setConsultaProdutosCarregando(!!valor.trim());setConsultaProdutosConcluida(false);}} placeholder="Nome, código interno ou código de barras" style={{width:"100%",boxSizing:"border-box",border:"1px solid #8fb7ed",borderRadius:10,padding:"13px 15px",fontSize:16,outlineColor:"#2f80ed"}}/>
           </label>
-          <p style={{fontSize:12,color:"#64748b"}}>Consulta somente leitura • preços de venda e estoque disponível</p>
-          {consultaProdutosErro&&<p role="alert" style={{color:"#b91c1c"}}>{consultaProdutosErro}</p>}
-          {consultaProdutosCarregando?<p>Carregando produtos...</p>:
-            <div style={{display:"grid",gap:9}}>
-              {consultaProdutosFiltrados.map(p=><div key={p.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",border:"1px solid #dce5f1",borderRadius:10,padding:13}}>
-                <div style={{flex:"1 1 240px",minWidth:0}}><strong style={{color:"#102c58"}}>{p.descricao}</strong><small style={{display:"block",color:"#64748b",marginTop:5}}>Código: {p.codigo} • EAN: {p.codigo_barras||"—"}</small></div>
-                <div><small style={{display:"block",color:"#64748b"}}>Preço de venda</small><strong style={{color:"#102c58"}}>{dinheiro(Number(p.preco_venda))}</strong></div>
-                <div><small style={{display:"block",color:"#64748b"}}>Estoque</small><strong style={{color:"#102c58"}}>{Number(p.estoque_atual).toLocaleString("pt-BR")} un.</strong></div>
-              </div>)}
-              {!consultaProdutosFiltrados.length&&!consultaProdutosErro&&<p>{consultaProdutosBusca.trim()?"Nenhum produto encontrado.":"Informe um produto para pesquisar."}</p>}
+          <p style={{fontSize:12,color:"#64748b",margin:0}}>Consulta somente leitura • preços de venda e estoque disponível</p>
+          {consultaProdutosErro&&<p role="alert" style={{color:"#b91c1c",margin:0,padding:"10px 12px",borderRadius:8,background:"#fff1f0"}}>{consultaProdutosErro}</p>}
+          {consultaProdutosCarregando?<div role="status" style={{padding:"14px 16px",borderRadius:10,background:"#f1f6fd",color:"#315477",fontWeight:600}}>Buscando produto…</div>:
+            <div style={{display:"grid",gap:10}}>
+              {consultaProdutosFiltrados.map(p=><article key={p.id} style={{display:"flex",alignItems:"stretch",gap:12,flexWrap:"wrap",border:"2px solid #6b9de5",borderLeft:"6px solid #1765d5",borderRadius:12,padding:14,background:"#f3f7ff",boxShadow:"0 4px 14px #102c5818"}}>
+                <div style={{flex:"2 1 240px",minWidth:0,display:"grid",alignContent:"center",gap:6}}><span style={{justifySelf:"start",borderRadius:999,padding:"4px 9px",background:"#e3f5eb",color:"#087443",fontSize:12,fontWeight:800}}>✓ Produto encontrado</span><strong style={{color:"#102c58",fontSize:18,lineHeight:1.3,overflowWrap:"anywhere"}}>{p.descricao}</strong><small style={{color:"#526a87",lineHeight:1.5}}>Código: {p.codigo} • EAN: {p.codigo_barras||"—"}</small></div>
+                <div style={{flex:"1 1 112px",minWidth:105,borderRadius:9,padding:"10px 12px",background:"#fff",border:"1px solid #d5e2f3",display:"grid",alignContent:"center",gap:4}}><small style={{color:"#64748b"}}>Preço de venda</small><strong style={{color:"#102c58",fontSize:17}}>{dinheiro(Number(p.preco_venda))}</strong></div>
+                <div style={{flex:"1 1 100px",minWidth:95,borderRadius:9,padding:"10px 12px",background:"#fff",border:"1px solid #d5e2f3",display:"grid",alignContent:"center",gap:4}}><small style={{color:"#64748b"}}>Estoque</small><strong style={{color:Number(p.estoque_atual)>0?"#087443":"#b42318",fontSize:17}}>{Number(p.estoque_atual).toLocaleString("pt-BR")} un.</strong></div>
+              </article>)}
+              {!consultaProdutosFiltrados.length&&!consultaProdutosErro&&!consultaProdutosBusca.trim()&&<p style={{margin:0,color:"#526a87"}}>Digite o nome, código ou código de barras do produto.</p>}
+              {!consultaProdutosFiltrados.length&&!consultaProdutosErro&&consultaProdutosBusca.trim()&&consultaProdutosConcluida&&<p role="status" style={{margin:0,padding:"12px 14px",borderRadius:9,background:"#fff5e8",color:"#8b4b08",fontWeight:600}}>Nenhum produto encontrado para essa busca.</p>}
             </div>}
         </div>
       </section>
