@@ -258,6 +258,21 @@ dialog::backdrop {
   backdrop-filter: var(--ev-modal-desfoque);
 }
 
+/* Bloqueia a rolagem do painel ao fundo enquanto qualquer modal estiver aberto. */
+:is(html, body):has(:is(
+  .ev-bank-overlay, .ev-bol-overlay, .ev-bol-pag-overlay, .ev-caixa-overlay,
+  .ev-cartao-overlay, .ev-cli-form-overlay, .ev-cli-overlay, .ev-caderno-overlay,
+  .ev-correcao-fundo, .ev-cred-shell, .ev-desp-overlay, .ev-draft-overlay,
+  .ev-empresa-overlay, .ev-fin-detail-overlay, .ev-fin-overlay, .ev-form-overlay,
+  .ev-fp-overlay, .ev-hist-fundo, .ev-link-overlay, .ev-ne-overlay, .ev-pag-overlay,
+  .ev-pag-overlay-ajustado, .ev-pdv-cadastro-overlay, .ev-product-overlay,
+  .ev-supplier-overlay, .ev-troca-pdv-catalogo-fundo, .ev-turno-overlay,
+  .ev-venda-overlay, .ev-xml-overlay, [role="dialog"][aria-modal="true"], dialog[open]
+)) {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
 .ev-pdv-icone-svg {
   display: block;
   flex: 0 0 auto;
