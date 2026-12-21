@@ -175,11 +175,10 @@ function ControlePushDispositivo({onAviso,pronto}:{onAviso:(mensagem:string)=>vo
    finally{consultando=false;}
   }
   void consultar();
-  const timer=window.setInterval(()=>void consultar(),60000);
   window.addEventListener('focus',consultar);
   window.addEventListener('online',consultar);
   document.addEventListener('visibilitychange',consultar);
-  return()=>{vigente=false;window.clearInterval(timer);window.removeEventListener('focus',consultar);window.removeEventListener('online',consultar);document.removeEventListener('visibilitychange',consultar);};
+  return()=>{vigente=false;window.removeEventListener('focus',consultar);window.removeEventListener('online',consultar);document.removeEventListener('visibilitychange',consultar);};
  },[pronto,ocupado]);
  async function permitir(){
   if(ocupado||ativo)return;
@@ -215,7 +214,7 @@ function CentralAutorizacoes({alertas,onBoletos,baixo,validade,onEstoque,onAviso
   const r=await fetchGuia("/api/autorizacoes-remotas",{method:body?"POST":"GET",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});
   const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha na consulta.");return d;
  }
- useEffect(()=>{let ativo=true;let consultando=false;async function consultar(){if(consultando||document.visibilityState!=="visible")return;consultando=true;try{const d=await api();if(ativo){setLista(d.solicitacoes||[]);setErro("");}}catch(e){if(ativo){setLista([]);setErro(e instanceof Error?e.message:"Falha na consulta.");}}finally{consultando=false;}}void consultar();const t=window.setInterval(()=>void consultar(),10000);document.addEventListener("visibilitychange",consultar);window.addEventListener("focus",consultar);return()=>{ativo=false;window.clearInterval(t);document.removeEventListener("visibilitychange",consultar);window.removeEventListener("focus",consultar);};},[]);
+ useEffect(()=>{if(!aberta)return;let ativo=true,consultando=false;async function consultar(){if(consultando||document.visibilityState!=="visible")return;consultando=true;try{const d=await api();if(ativo){setLista(d.solicitacoes||[]);setErro("");}}catch(e){if(ativo){setLista([]);setErro(e instanceof Error?e.message:"Falha na consulta.");}}finally{consultando=false;}}void consultar();document.addEventListener("visibilitychange",consultar);window.addEventListener("focus",consultar);return()=>{ativo=false;document.removeEventListener("visibilitychange",consultar);window.removeEventListener("focus",consultar);};},[aberta]);
  async function decidir(id:string,decisao:"aprovar"|"recusar"){
   if(ocupado)return;if(!window.confirm(decisao==="aprovar"?"Autorizar esta operação?":"Recusar esta solicitação?"))return;
   setOcupado(true);setErro("");try{await api({acao:"decidir",id,decisao});setLista(a=>a.filter(x=>x.id!==id));}catch(e){setErro(e instanceof Error?e.message:"Falha na decisão.");}finally{setOcupado(false);}
@@ -326,8 +325,8 @@ export default function Dashboard() {
   const [backupUltimo,setBackupUltimo]=useState("");
   const tokenGestao=useCallback(async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;},[]);
   const [estoqueDados,setEstoqueDados]=useState<DadosEstoque|null>(null),[estoqueErro,setEstoqueErro]=useState("");
-  const estoqueOcupado=useRef(false), estoqueFalhou=useRef(false);
-  const atualizarEstoque=useCallback(async()=>{if(estoqueOcupado.current)return;estoqueOcupado.current=true;try{const t=await tokenGestao();const r=await fetchGuia('/api/estoque',{headers:{Authorization:`Bearer ${t}`},cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);setEstoqueDados(d);setEstoqueErro('');estoqueFalhou.current=false;}catch(e){estoqueFalhou.current=true;setEstoqueErro(e instanceof Error?e.message:'Falha no estoque');}finally{estoqueOcupado.current=false;}},[tokenGestao]);
+  const estoqueOcupado=useRef(false);
+  const atualizarEstoque=useCallback(async()=>{if(estoqueOcupado.current)return;estoqueOcupado.current=true;try{const t=await tokenGestao();const r=await fetchGuia('/api/estoque',{headers:{Authorization:`Bearer ${t}`},cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);setEstoqueDados(d);setEstoqueErro('');}catch(e){setEstoqueErro(e instanceof Error?e.message:'Falha no estoque');}finally{estoqueOcupado.current=false;}},[tokenGestao]);
   const baixo=useMemo(()=>estoqueDados?.produtos.filter(p=>Number(p.estoque_atual)<=2).length??null,[estoqueDados]);
   const validadeAlertas=useMemo(()=>{if(!estoqueDados||estoqueDados.erroLotes)return null;const positivos=new Set(estoqueDados.produtos.filter(p=>Number(p.estoque_atual)>0).map(p=>p.id));return estoqueDados.lotes.filter(l=>diasValidade(l.validade)<=30&&Number(l.quantidade)>0&&positivos.has(l.produto_id)).length;},[estoqueDados]);
 
@@ -374,9 +373,8 @@ export default function Dashboard() {
       finally{consultando=false;}
     }
     void atualizarPendencias();
-    const timer=window.setInterval(atualizarPendencias,30000);
     window.addEventListener("focus",atualizarPendencias);
-    return()=>{ativo=false;window.clearInterval(timer);window.removeEventListener("focus",atualizarPendencias);};
+    return()=>{ativo=false;window.removeEventListener("focus",atualizarPendencias);};
   },[empresaId,caixaAberto]);
   useEffect(()=>{
     if(!empresaId)return;
@@ -384,7 +382,7 @@ export default function Dashboard() {
     async function carregar(){try{const token=await tokenGestao();const r=await fetchGuia('/api/crediario?resumo=1',{headers:{Authorization:`Bearer ${token}`}});if(r.ok){const d=await r.json();if(ativo)setResumoCrediario(d.resumo);}}catch{}}
     void carregar();window.addEventListener('focus',carregar);return()=>{ativo=false;window.removeEventListener('focus',carregar);};
   },[empresaId,tokenGestao]);
-  useEffect(()=>{if(!empresaId)return;estoqueFalhou.current=false;void atualizarEstoque();const t=window.setInterval(()=>{if(document.visibilityState==='visible')void atualizarEstoque();},30000);return()=>window.clearInterval(t);},[empresaId,atualizarEstoque]);
+  useEffect(()=>{setEstoqueDados(null);setEstoqueErro("");},[empresaId]);
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [filtroProdutos,setFiltroProdutos]=useState<"todos"|"ativos"|"inativos"|"arquivados"|null>(null);
   const [contagemProdutos,setContagemProdutos]=useState<{todos:number|null;ativos:number|null;inativos:number|null;arquivados:number|null}>({todos:null,ativos:null,inativos:null,arquivados:null});
@@ -539,9 +537,9 @@ export default function Dashboard() {
       const [dia,mesTotal,rec,b]=await Promise.all([db.from("vendas").select("id",{count:"exact",head:true}).eq("empresa_id",empresaId).eq("situacao","concluida").gte("criada_em",inicioHoje).lt("criada_em",fimHoje),recebimentosMes(),db.from("vendas").select("id,numero,total,criada_em").eq("empresa_id",empresaId).eq("situacao","concluida").order("criada_em",{ascending:false}).limit(6),boletos()]);
       if(dia.error||rec.error)throw dia.error||rec.error;
       if(ativo){setKpis({vendas:dia.count||0,recebimentos:mesTotal,recentes:rec.data||[],...b});setErroKpis("");}
-      }catch{if(ativo)setErroKpis("Não foi possível atualizar os indicadores. Tentaremos novamente automaticamente.");}finally{ocupado=false;}
+      }catch{if(ativo)setErroKpis("Não foi possível atualizar os indicadores. Reabra o painel para tentar novamente.");}finally{ocupado=false;}
     }
-    void atualizar();const timer=window.setInterval(()=>void atualizar(),30000);window.addEventListener("focus",atualizar);return()=>{ativo=false;window.clearInterval(timer);window.removeEventListener("focus",atualizar);};
+    void atualizar();window.addEventListener("focus",atualizar);return()=>{ativo=false;window.removeEventListener("focus",atualizar);};
   },[empresaId]);
   useEffect(() => {
     if (!menuSuperior) return;
@@ -775,13 +773,22 @@ export default function Dashboard() {
       const variacoes=new Map(variacoesEncontradas);
       const pais=new Map<string,Produto>((todos as Produto[]).map(p=>[p.id,p]));
       const idsBase=[...new Set((todos as Produto[]).map(p=>p.id))];
-      for(let inicioProdutos=0;inicioProdutos<idsBase.length;inicioProdutos+=100){
-        const ids=idsBase.slice(inicioProdutos,inicioProdutos+100);
+      if(!termo){
         for(let inicioVariacoes=0;;inicioVariacoes+=500){
-          const grade=await supabase.from("produto_variacoes").select("id,produto_id,descricao,atributos,codigo_barras,estoque_atual,ativo").eq("empresa_id",empresaId).in("produto_id",ids).order("id").range(inicioVariacoes,inicioVariacoes+499);
+          const grade=await supabase.from("produto_variacoes").select("id,produto_id,descricao,atributos,codigo_barras,estoque_atual,ativo").eq("empresa_id",empresaId).order("id").range(inicioVariacoes,inicioVariacoes+499);
           if(grade.error)throw grade.error;
           for(const variacao of grade.data)variacoes.set(variacao.id,variacao);
           if(grade.data.length<500)break;
+        }
+      }else{
+        for(let inicioProdutos=0;inicioProdutos<idsBase.length;inicioProdutos+=100){
+          const ids=idsBase.slice(inicioProdutos,inicioProdutos+100);
+          for(let inicioVariacoes=0;;inicioVariacoes+=500){
+            const grade=await supabase.from("produto_variacoes").select("id,produto_id,descricao,atributos,codigo_barras,estoque_atual,ativo").eq("empresa_id",empresaId).in("produto_id",ids).order("id").range(inicioVariacoes,inicioVariacoes+499);
+            if(grade.error)throw grade.error;
+            for(const variacao of grade.data)variacoes.set(variacao.id,variacao);
+            if(grade.data.length<500)break;
+          }
         }
       }
       const idsPais=[...new Set([...variacoes.values()].map(v=>v.produto_id).filter(id=>!pais.has(id)))];

@@ -134,7 +134,7 @@ export default function PDV() {
       }
     }
     void atualizarSituacao();
-    const timer=window.setInterval(()=>{if(Date.now()-ultimaConsulta>=(ultimoStatus==="pendente"||!ultimoStatus?5000:10000))void atualizarSituacao();},5000);
+    const timer=window.setInterval(()=>{if(ultimoStatus==="pendente"&&Date.now()-ultimaConsulta>=5000)void atualizarSituacao();},5000);
     window.addEventListener("focus",atualizarSituacao);window.addEventListener("online",atualizarSituacao);document.addEventListener("visibilitychange",atualizarSituacao);
     return ()=>{ativo=false;window.clearInterval(timer);window.clearTimeout(avisoTimer);window.removeEventListener("focus",atualizarSituacao);window.removeEventListener("online",atualizarSituacao);document.removeEventListener("visibilitychange",atualizarSituacao);};
   },[turno?.id]);
@@ -370,7 +370,7 @@ export default function PDV() {
     const {data:{session}}=await supabase.auth.getSession();
     if(!session){setCancelamentoErro("Sessão expirada. Entre novamente.");return;}
     try{
-      const resposta=await fetchGuia("/api/funcionarios",{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
+      const resposta=await fetchGuia(`/api/funcionarios?empresaId=${encodeURIComponent(empresaId)}`,{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
       const dados=await resposta.json();
       if(!resposta.ok)throw new Error(dados.error||"Falha ao listar administradores");
       const lista=(dados.usuarios||[]).filter((u:{papel:string;ativo:boolean})=>u.papel==="administrador"&&u.ativo);
@@ -601,6 +601,13 @@ export default function PDV() {
     }finally{setTrocaSalvando(false);}
   }
   const [historicoAberto,setHistoricoAberto] = useState(false);
+  const [historicoAutorizacaoAberta,setHistoricoAutorizacaoAberta]=useState(false);
+  const [historicoGrant,setHistoricoGrant]=useState("");
+  const [historicoAdmins,setHistoricoAdmins]=useState<{id:string;nome:string}[]>([]);
+  const [historicoAdminId,setHistoricoAdminId]=useState("");
+  const [historicoAdminPin,setHistoricoAdminPin]=useState("");
+  const [historicoAutorizando,setHistoricoAutorizando]=useState(false);
+  const [historicoAutorizacaoErro,setHistoricoAutorizacaoErro]=useState("");
   const [historicoPeriodo,setHistoricoPeriodo] = useState<"turno"|"hoje"|"canceladas"|"trocas">("turno");
   const [historicoBusca,setHistoricoBusca] = useState("");
   const [historicoCarregando,setHistoricoCarregando] = useState(false);
@@ -695,7 +702,7 @@ export default function PDV() {
     try{
       const {data:{session}}=await supabase.auth.getSession();
       if(!session)throw new Error("Sessão expirada.");
-      const resposta=await fetchGuia("/api/funcionarios",{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
+      const resposta=await fetchGuia(`/api/funcionarios?empresaId=${encodeURIComponent(empresaId)}`,{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
       const dados=await resposta.json();
       if(!resposta.ok)throw new Error(dados.error||"Não foi possível consultar administradores.");
       const admins=(dados.usuarios||[]).filter((u:{papel:string;ativo:boolean})=>u.papel==="administrador"&&u.ativo);
@@ -849,17 +856,46 @@ export default function PDV() {
   const historicoValor = (registro:Record<string,unknown>,...nomes:string[]) => Number(historicoCampo(registro,...nomes)||0);
   const historicoNumero = (registro:Record<string,unknown>) => String(historicoCampo(registro,"numero","numero_venda","id")||"—");
   const historicoHorario = (registro:Record<string,unknown>) => {const d=new Date(historicoData(registro));return Number.isNaN(d.getTime())?"—":d.toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"});};
-  async function carregarHistorico(){
-    if(perfilFuncionario!=="administrador")return;
+  async function carregarAdministradoresHistorico(){
+    if(!supabase)return;
+    try{
+      const {data:{session}}=await supabase.auth.getSession();
+      if(!session)throw new Error("Sessão expirada. Entre novamente.");
+      const resposta=await fetchGuia("/api/funcionarios",{headers:{Authorization:`Bearer ${session.access_token}`},cache:"no-store"});
+      const dados=await resposta.json();if(!resposta.ok)throw new Error(dados.error||"Não foi possível consultar os administradores.");
+      const lista=(dados.usuarios||[]).filter((u:{papel:string;ativo:boolean})=>u.papel==="administrador"&&u.ativo).map((u:{id:string;nome:string})=>({id:u.id,nome:u.nome}));
+      setHistoricoAdmins(lista);setHistoricoAdminId(lista[0]?.id||"");
+      if(!lista.length)setHistoricoAutorizacaoErro("Nenhum administrador ativo foi encontrado para esta empresa.");
+    }catch(e){setHistoricoAutorizacaoErro(e instanceof Error?e.message:"Falha ao consultar administradores.");}
+  }
+  function fecharHistorico(){setHistoricoAberto(false);setHistoricoGrant("");setHistoricoDetalhe(null);}
+  async function liberarConsultaHistorico(){
+    if(!supabase||!historicoAdminId||historicoAdminPin.length<3||historicoAutorizando)return;
+    setHistoricoAutorizando(true);setHistoricoAutorizacaoErro("");
+    try{
+      const {data:{session}}=await supabase.auth.getSession();
+      if(!session)throw new Error("Sessão expirada. Entre novamente.");
+      const resposta=await fetchGuia("/api/consulta-vendas",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({administradorId:historicoAdminId,pin:historicoAdminPin})});
+      const dados=await resposta.json();if(!resposta.ok)throw new Error(dados.error||"Não foi possível autorizar a consulta.");
+      const grant=String(dados.autorizacao||"");if(!grant)throw new Error("A autorização não foi confirmada pelo servidor.");
+      setHistoricoGrant(grant);setHistoricoAdminPin("");setHistoricoAutorizacaoAberta(false);setHistoricoAberto(true);setHistoricoDetalhe(null);setHistoricoPeriodo(turno?"turno":"hoje");setHistoricoBusca("");
+      void carregarHistorico(grant);
+    }catch(e){setHistoricoAdminPin("");setHistoricoAutorizacaoErro(e instanceof Error?e.message:"Falha na autorização.");}
+    finally{setHistoricoAutorizando(false);}
+  }
+  async function carregarHistorico(autorizacao=historicoGrant){
+    if(perfilFuncionario!=="administrador"&&!autorizacao)return;
     if(!supabase||!empresaId){setHistoricoErro("Empresa não identificada.");return;}
     setHistoricoCarregando(true);setHistoricoErro("");
     try{
       const {data:{session}}=await supabase.auth.getSession();
-      const resposta=await fetchGuia('/api/consulta-vendas',{headers:{Authorization:`Bearer ${session?.access_token||''}`},cache:'no-store'});
+      const headers:Record<string,string>={Authorization:`Bearer ${session?.access_token||''}`};
+      if(autorizacao)headers['x-evolux-consulta-vendas']=autorizacao;
+      const resposta=await fetchGuia('/api/consulta-vendas',{headers,cache:'no-store'});
       const dados=await resposta.json();if(!resposta.ok)throw Error(dados.error);
       const vendas=dados.vendas as Record<string,unknown>[];
       let trocas:Record<string,unknown>[]=[],tp:Record<string,unknown>[]= [];
-      try{const tr=await fetchGuia('/api/trocas/historico',{headers:{Authorization:`Bearer ${session?.access_token||''}`},cache:'no-store'});const td=await tr.json();if(!tr.ok)throw Error(td.error);
+      try{const tr=await fetchGuia('/api/trocas/historico',{headers,cache:'no-store'});const td=await tr.json();if(!tr.ok)throw Error(td.error);
       trocas=td.trocas.map((x:Record<string,unknown>)=>({...x,operacao:'troca',numero:String(x.id).slice(0,8),criada_em:x.concluido_em}));
       tp=td.trocas.flatMap((x:{id:string;pagamentos:Record<string,unknown>[]})=>x.pagamentos.map(p=>({...p,venda_id:x.id})));
       }catch(e){setHistoricoErro("Histórico de trocas indisponível: "+(e instanceof Error?e.message:"Erro de consulta")+". Totais parciais, somente vendas.");}
@@ -870,7 +906,13 @@ export default function PDV() {
     }catch(e){setHistoricoErro(e instanceof Error?e.message:"Não foi possível consultar as vendas.");}
     finally{setHistoricoCarregando(false);}
   }
-  function abrirHistorico(){if(perfilFuncionario!=="administrador")return;setHistoricoAberto(true);setHistoricoDetalhe(null);setHistoricoPeriodo(turno?"turno":"hoje");setHistoricoBusca("");void carregarHistorico();}
+  function abrirHistorico(){
+    setHistoricoErro("");setHistoricoDetalhe(null);setHistoricoGrant("");
+    if(perfilFuncionario==="administrador"){
+      setHistoricoAberto(true);setHistoricoPeriodo(turno?"turno":"hoje");setHistoricoBusca("");void carregarHistorico("");return;
+    }
+    setHistoricoAdminPin("");setHistoricoAdminId("");setHistoricoAutorizacaoErro("");setHistoricoAutorizacaoAberta(true);void carregarAdministradoresHistorico();
+  }
 
   async function abrirDetalheHistorico(venda:Record<string,unknown>){
     if(!supabase||!empresaId)return;
@@ -879,13 +921,12 @@ export default function PDV() {
       if(venda.operacao==='troca'){setHistoricoItens((venda.itens as Record<string,unknown>[]).map(i=>({...i,descricao_exibicao:String(i.tipo)+' — '+String(i.descricao),preco_unitario:i.valor_unitario})));setHistoricoPagamentos(venda.pagamentos as Record<string,unknown>[]);return;}
       const id=String(venda.id||"");
       if(!id)throw new Error("Venda sem identificador para consultar os itens.");
-      const [itens,pagamentosVenda]=await Promise.all([
-        supabase.from("venda_itens").select("*").eq("venda_id",id),
-        supabase.from("venda_pagamentos").select("*").eq("venda_id",id)
-      ]);
-      if(itens.error)throw new Error("Itens: "+itens.error.message);
-      if(pagamentosVenda.error)throw new Error("Pagamentos: "+pagamentosVenda.error.message);
-      const lista=(itens.data||[]) as Record<string,unknown>[];
+      const {data:{session}}=await supabase.auth.getSession();
+      if(!session)throw new Error("Sessão expirada. Entre novamente.");
+      const headers:Record<string,string>={Authorization:`Bearer ${session.access_token}`};if(historicoGrant)headers['x-evolux-consulta-vendas']=historicoGrant;
+      const resposta=await fetchGuia(`/api/consulta-vendas?vendaId=${encodeURIComponent(id)}`,{headers,cache:"no-store"});
+      const dados=await resposta.json();if(!resposta.ok)throw new Error(dados.error||"Falha ao consultar detalhes.");
+      const lista=(dados.itens||[]) as Record<string,unknown>[];
       const ids=Array.from(new Set(lista.map(i=>String(i.produto_id||"")).filter(Boolean)));
       let nomes=new Map<string,string>();
       if(ids.length){
@@ -893,7 +934,7 @@ export default function PDV() {
         if(!consulta.error)nomes=new Map((consulta.data||[]).map(p=>[String(p.id),String(p.descricao)]));
       }
       setHistoricoItens(lista.map(i=>({...i,descricao_exibicao:String(historicoCampo(i,"descricao","descricao_produto","produto_descricao")||nomes.get(String(i.produto_id))||"Produto")})));
-      setHistoricoPagamentos((pagamentosVenda.data||[]) as Record<string,unknown>[]);
+      setHistoricoPagamentos((dados.pagamentos||[]) as Record<string,unknown>[]);
     }catch(e){setHistoricoDetalheErro(e instanceof Error?e.message:"Falha ao consultar detalhes.");}
     finally{setHistoricoDetalheCarregando(false);}
   }
@@ -914,14 +955,13 @@ export default function PDV() {
     janela.document.close();
     setHistoricoImprimindo(id);setHistoricoImpressaoErro("");
     try{
-      const [itensConsulta,pagamentosConsulta]=await Promise.all([
-        supabase.from("venda_itens").select("*").eq("venda_id",id),
-        supabase.from("venda_pagamentos").select("*").eq("venda_id",id)
-      ]);
-      if(itensConsulta.error)throw new Error("Itens: "+itensConsulta.error.message);
-      if(pagamentosConsulta.error)throw new Error("Pagamentos: "+pagamentosConsulta.error.message);
-      const registros=(itensConsulta.data||[]) as Record<string,unknown>[];
-      const pagos=pagamentosLiquidos((pagamentosConsulta.data||[]) as Record<string,unknown>[],venda);
+      const {data:{session}}=await supabase.auth.getSession();
+      if(!session)throw new Error("Sessão expirada. Entre novamente.");
+      const headers:Record<string,string>={Authorization:`Bearer ${session.access_token}`};if(historicoGrant)headers['x-evolux-consulta-vendas']=historicoGrant;
+      const resposta=await fetchGuia(`/api/consulta-vendas?vendaId=${encodeURIComponent(id)}`,{headers,cache:"no-store"});
+      const dados=await resposta.json();if(!resposta.ok)throw new Error(dados.error||"Falha ao consultar os itens e pagamentos.");
+      const registros=(dados.itens||[]) as Record<string,unknown>[];
+      const pagos=pagamentosLiquidos((dados.pagamentos||[]) as Record<string,unknown>[],venda);
       if(!registros.length||!pagos.length)throw new Error("Itens ou pagamentos não encontrados. Não é seguro imprimir a segunda via.");
       const totalVenda=historicoValor(venda,"total","valor_total");
       const somaPagamentos=pagos.reduce((a,p)=>a+Math.round(Number(p.valor||0)*100),0);
@@ -1449,7 +1489,8 @@ export default function PDV() {
         return;
       }
       if(cancelamentoAberto){if(e.key==="Escape"){e.preventDefault();fecharCancelamentos();}return;}
-       if(historicoAberto){if(e.key==="Escape"){e.preventDefault();if(correcaoVenda){fecharCorrecao();}else if(historicoDetalhe)setHistoricoDetalhe(null);else setHistoricoAberto(false);}return;}
+       if(historicoAutorizacaoAberta){if(e.key==="Escape"){e.preventDefault();setHistoricoAutorizacaoAberta(false);setHistoricoAdminPin("");setHistoricoAutorizacaoErro("");}return;}
+       if(historicoAberto){if(e.key==="Escape"){e.preventDefault();if(correcaoVenda){fecharCorrecao();}else if(historicoDetalhe)setHistoricoDetalhe(null);else fecharHistorico();}return;}
       if (e.key === "F2" && !abertura) { e.preventDefault(); void iniciarVenda(); }
       if (e.key === "Escape") {
          e.preventDefault();
@@ -1465,7 +1506,7 @@ export default function PDV() {
     window.addEventListener("keydown", capturarQtd, true);
     window.addEventListener("keydown", atalho);
     return () => {window.removeEventListener("keydown", capturarQtd, true);window.removeEventListener("keydown", atalho);};
-  }, [parcelar,receberCrediario,pedirClienteCrediario,buscaClienteCrediario,clienteSelecionado,crediario,vencimentoCrediario,edicaoQtd,novaQtd,caixaEmConferencia,verificandoConferencia,financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, descontoTipo, trocaPDVOcupada, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
+  }, [parcelar,receberCrediario,pedirClienteCrediario,buscaClienteCrediario,clienteSelecionado,crediario,vencimentoCrediario,edicaoQtd,novaQtd,caixaEmConferencia,verificandoConferencia,financeiraPedido, financeiraOcupada, telaVenda, abertura, empresaId, usuarioId, processandoCaixa, carrinho, itemSelecionado, produtoPendente, modalCliente, modalPesquisa, cadastroRapido, modalOperacao, abaBuscaRapida, indiceRapido, produtosRapidos, clientesRapidos, pagamentos, descontoPagamento, vendaConfirmada, operacaoEnviada, finalizandoVenda, historicoAutorizacaoAberta, historicoAberto, historicoDetalhe, correcaoVenda, correcaoSalvando, cancelamentoAberto, cancelamentoSalvando, trocaPDVFinalizar, descontoTipo, trocaPDVOcupada, trocaPDVBuscaAberta, trocaPDVCatalogoAberto, turno, fechamentoAberto, fechamentoEnviando, consultaProdutosAberta, movCaixaTipo, trocaPDVAtiva, vendaConfirmada, modalOperacao, perfilFuncionario, configurandoCartao, pinAcao]);
 
   useEffect(() => {
     let ativo = true;
@@ -1984,7 +2025,7 @@ export default function PDV() {
     </div>
   </main>;
 
-  const modalCaixaAberto = Boolean(movCaixaTipo || cancelamentoAberto || (perfilFuncionario === "administrador" && historicoAberto) || (receberCrediario && turno));
+  const modalCaixaAberto = Boolean(movCaixaTipo || cancelamentoAberto || historicoAutorizacaoAberta || historicoAberto || (receberCrediario && turno));
 
   if (!telaVenda) return <main className="ev-caixa-livre">
     {erroCaixa && !abertura && <div role="alert" className="ev-caixa-erro">{erroCaixa}</div>}
@@ -2049,7 +2090,7 @@ export default function PDV() {
         <section className="ev-novo-lateral"><div className="ev-novo-secao"><div className="ev-m2-side-heading"><span aria-hidden="true"><IconePdv nome="caixa" /></span><div><h2>Gestão do Caixa</h2><p>Operações e consultas do turno</p></div></div></div><div className="ev-novo-acoes">
           <button type="button" onClick={abrirCancelamentos} title="Localizar venda para cancelamento"><span className="ev-novo-icone"><IconePdv nome="cancelamento" /></span><span><strong>Cancelamento de venda</strong><small>Localizar venda original</small></span></button>
           {turno&&<button type="button" onClick={()=>abrirMovCaixa("cancelar_abertura")}><span className="ev-novo-icone"><IconePdv nome="cancelamento" /></span><span><strong>Cancelar abertura</strong><small>Para turnos sem movimentação</small></span></button>}
-          {perfilFuncionario==="administrador"&&<button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone"><IconePdv nome="lista" /></span><span><strong>Consulta de vendas</strong><small>Consultar turno e vendas do dia</small></span></button>}
+          <button type="button" onClick={abrirHistorico} title="Consultar vendas registradas"><span className="ev-novo-icone"><IconePdv nome="lista" /></span><span><strong>Consulta de vendas</strong><small>{perfilFuncionario==="administrador"?"Consultar turno e vendas do dia":"Acesso liberado com PIN do administrador"}</small></span></button>
           <button type="button" onClick={()=>{if(!turno||caixaEmConferencia||verificandoConferencia){setErroCaixa("Abra um turno disponível para receber crediário.");return;}setReceberCrediario(true);}}><span className="ev-novo-icone"><IconePdv nome="crediario" /></span><span><strong>Crediário</strong><small>Consultar e receber parcelas</small></span></button>
     {empresaId&&usuarioId&&<RelatoriosConferencia turnoId={turno?.id||""} />}
           <button type="button" onClick={()=>abrirMovCaixa("sangria")} title="Retirar dinheiro da gaveta"><span className="ev-novo-icone"><IconePdv nome="sangria" /></span><span><strong>Sangria</strong><small>Retirada de dinheiro do turno</small></span></button>
@@ -2112,9 +2153,18 @@ export default function PDV() {
           </div></section></div>}
       </div>
     </section></div>}
-    {perfilFuncionario==="administrador"&&historicoAberto&&<div className="ev-caixa-modal-fundo ev-hist-fundo" role="presentation"><section className="ev-caixa-modal ev-hist-modal ev-hist-compacto" role="dialog" aria-modal="true" aria-labelledby="ev-caixa-consulta-titulo">
+    {historicoAutorizacaoAberta&&perfilFuncionario!=="administrador"&&<div role="presentation" style={{position:"fixed",inset:0,zIndex:9999,display:"grid",placeItems:"center",background:"#071a35a8",padding:16}}><section role="dialog" aria-modal="true" aria-labelledby="ev-consulta-vendas-autorizacao-titulo" style={{width:"min(460px,100%)",background:"white",borderRadius:16,overflow:"hidden",boxShadow:"0 24px 70px #071a3550",color:"#102c58"}}>
+      <header style={{background:"#102c58",color:"white",padding:"17px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",gap:12}}><div><h3 id="ev-consulta-vendas-autorizacao-titulo" style={{margin:0,fontSize:19}}>Autorizar consulta de vendas</h3><small style={{display:"block",marginTop:4}}>A senha do administrador libera a consulta por 15 minutos.</small></div><button type="button" disabled={historicoAutorizando} onClick={()=>{setHistoricoAutorizacaoAberta(false);setHistoricoAdminPin("");setHistoricoAutorizacaoErro("");}} aria-label="Fechar" style={{background:"#ffffff18",color:"white",border:"1px solid #ffffff66",borderRadius:8,padding:"7px 11px",cursor:"pointer"}}>×</button></header>
+      <div style={{padding:20,display:"grid",gap:13}}>
+        <label style={{display:"grid",gap:6,fontWeight:600}}>Administrador<select autoFocus value={historicoAdminId} onChange={e=>setHistoricoAdminId(e.target.value)} disabled={historicoAutorizando||!historicoAdmins.length} style={{padding:"11px 12px",border:"1px solid #bdc9d9",borderRadius:9,background:"white",color:"#102c58"}}><option value="">{historicoAdmins.length?"Selecione o administrador":"Carregando administradores…"}</option>{historicoAdmins.map(a=><option key={a.id} value={a.id}>{a.nome}</option>)}</select></label>
+        <label style={{display:"grid",gap:6,fontWeight:600}}>Senha / PIN do administrador<input type="password" autoComplete="off" inputMode="numeric" value={historicoAdminPin} onChange={e=>{setHistoricoAdminPin(e.target.value);setHistoricoAutorizacaoErro("");}} onKeyDown={e=>{e.stopPropagation();if(e.key==="Enter"){e.preventDefault();void liberarConsultaHistorico();}}} maxLength={64} disabled={historicoAutorizando} placeholder="Informe a senha" style={{padding:"11px 12px",border:"1px solid #bdc9d9",borderRadius:9}}/></label>
+        {historicoAutorizacaoErro&&<p role="alert" style={{margin:0,color:"#b42318"}}>{historicoAutorizacaoErro}</p>}
+        <div style={{display:"flex",justifyContent:"flex-end",gap:9,marginTop:3}}><button type="button" disabled={historicoAutorizando} onClick={()=>{setHistoricoAutorizacaoAberta(false);setHistoricoAdminPin("");setHistoricoAutorizacaoErro("");}} style={{padding:"10px 14px",borderRadius:9,border:"1px solid #b42318",background:"#b42318",color:"white",fontWeight:700}}>Cancelar</button><button type="button" disabled={historicoAutorizando||!historicoAdminId||historicoAdminPin.length<3} onClick={()=>void liberarConsultaHistorico()} style={{padding:"10px 14px",borderRadius:9,border:0,background:"#087e43",color:"white",fontWeight:700,opacity:historicoAutorizando||!historicoAdminId||historicoAdminPin.length<3?0.55:1}}>{historicoAutorizando?"Validando…":"Liberar consulta"}</button></div>
+      </div>
+    </section></div>}
+    {historicoAberto&&<div className="ev-caixa-modal-fundo ev-hist-fundo" role="presentation"><section className="ev-caixa-modal ev-hist-modal ev-hist-compacto" role="dialog" aria-modal="true" aria-labelledby="ev-caixa-consulta-titulo">
       <CabecalhoModalCaixa id="ev-caixa-consulta-titulo" focarAcao titulo={historicoDetalhe?`${historicoDetalhe.operacao==='troca'?'Troca':'Venda'} #${historicoNumero(historicoDetalhe)}`:"Consulta de vendas"}
-        fechar={()=>setHistoricoAberto(false)} voltar={historicoDetalhe ? ()=>setHistoricoDetalhe(null) : undefined} />
+        fechar={fecharHistorico} voltar={historicoDetalhe ? ()=>setHistoricoDetalhe(null) : undefined} />
       {historicoDetalhe ? <div className="ev-hist-corpo ev-caixa-modal-corpo">
         <div className="ev-hist-resumo"><div><small>Data e hora</small><strong>{historicoHorario(historicoDetalhe)}</strong></div><div><small>Total</small><strong>{dinheiro(historicoValor(historicoDetalhe,"total","valor_total"))}</strong></div><div><small>Recibo</small><strong>#{historicoNumero(historicoDetalhe)}</strong></div></div>
         {historicoDetalheCarregando&&<p>Consultando itens e pagamentos...</p>}
@@ -2124,13 +2174,13 @@ export default function PDV() {
       </div> : <div className="ev-hist-corpo ev-hist-consulta ev-caixa-modal-corpo">
         <div className="ev-hist-filtros"><div className="ev-hist-abas"><button type="button" className={historicoPeriodo==="turno"?"ativo":""} onClick={()=>setHistoricoPeriodo("turno")}>Turno atual</button><button type="button" className={historicoPeriodo==="hoje"?"ativo":""} onClick={()=>setHistoricoPeriodo("hoje")} title="Hoje (todos os turnos)">Hoje</button><button type="button" className={historicoPeriodo==="canceladas"?"ativo":""} onClick={()=>setHistoricoPeriodo("canceladas")}>Canceladas</button><button type="button" className={historicoPeriodo==="trocas"?"ativo":""} onClick={()=>setHistoricoPeriodo("trocas")}>Trocas</button></div><input aria-label="Buscar número da venda" value={historicoBusca} onChange={e=>setHistoricoBusca(e.target.value)} placeholder="Pesquisar número do recibo"/><button type="button" onClick={()=>void carregarHistorico()} disabled={historicoCarregando}>↻ Atualizar</button></div>
 
-        {perfilFuncionario==="administrador"&&historicoPeriodo!=="canceladas"&&!fechamentoAberto&&!caixaEmConferencia&&<>
+        {(perfilFuncionario==="administrador"||!!historicoGrant)&&historicoPeriodo!=="canceladas"&&!fechamentoAberto&&!caixaEmConferencia&&<>
           <div className="ev-hist-resumo ev-hist-formas" style={{gridTemplateColumns:"repeat(4,minmax(0,1fr))"}}>
             {([['dinheiro','Dinheiro','#078443'],['pix','PIX','#089B91'],['debito','Débito','#0866D9'],['credito','Crédito','#7654C4']] as const).map(([chave,rotulo,cor])=><div key={chave} style={{borderTop:`3px solid ${cor}`,minWidth:0}}><small style={{color:cor}}>{rotulo}</small><strong>{historicoCarregando||historicoPagamentosErro?"—":dinheiro(historicoTotaisForma[chave]/100)}</strong></div>)}
           </div>
           {!historicoCarregando&&!historicoPagamentosErro&&(historicoTotaisForma.cartao!==0||historicoTotaisForma.outros!==0||historicoSemPagamento)&&<p className="ev-hist-aviso">Totais por forma de pagamento incompletos. {historicoTotaisForma.cartao!==0&&`Cartão sem modalidade: ${dinheiro(historicoTotaisForma.cartao/100)}. `}{historicoTotaisForma.outros!==0&&`Outras formas: ${dinheiro(historicoTotaisForma.outros/100)}. `}{historicoSemPagamento&&"Existem operações sem pagamentos disponíveis."}</p>}
         </>}
-        <div className="ev-hist-total"><span>{historicoFiltrado.length} operações</span>{perfilFuncionario==="administrador"&&<span>Total recebido: <strong>{dinheiro(historicoTotal)}</strong></span>}</div>
+        <div className="ev-hist-total"><span>{historicoFiltrado.length} operações</span>{(perfilFuncionario==="administrador"||!!historicoGrant)&&<span>Total recebido: <strong>{dinheiro(historicoTotal)}</strong></span>}</div>
         {historicoErro&&<p className="ev-hist-erro" role="alert">{historicoErro}</p>}
         {historicoPagamentosErro&&<p className="ev-hist-erro" role="alert">{historicoPagamentosErro}</p>}
         {historicoImpressaoErro&&<p className="ev-hist-erro" role="alert">Reimpressão: {historicoImpressaoErro}</p>}

@@ -9,22 +9,7 @@ type Solicitacao={id:string;funcionario_id:string;nome:string;solicitado_em:stri
 type Funcionario={id:string;nome:string;papel:string;ativo:boolean};
 export default function RecuperacoesPainel({empresaId}:{empresaId:string}){
  const [aberto,setAberto]=useState(false),[adminId,setAdminId]=useState(''),[pin,setPin]=useState(''),[administradores,setAdministradores]=useState<Funcionario[]>([]),[solicitacoes,setSolicitacoes]=useState<Solicitacao[]>([]),[erro,setErro]=useState(''),[codigo,setCodigo]=useState(''),[ocupado,setOcupado]=useState(false);
- useEffect(()=>{let ativo=true;(async()=>{if(!db||!empresaId)return;const {data:{session}}=await db.auth.getSession();if(!session)return;const r=await fetchGuia('/api/funcionarios?empresaId='+encodeURIComponent(empresaId),{headers:{Authorization:'Bearer '+session.access_token}});if(!r.ok)return;const d=await r.json();if(ativo){const admins=(d.usuarios||[]).filter((u:Funcionario)=>u.papel==='administrador'&&u.ativo);setAdministradores(admins);setAdminId(admins[0]?.id||'')}})().catch(e=>{if(ativo)setErro(e instanceof Error?e.message:"Falha ao consultar administradores.")});return()=>{ativo=false}},[empresaId]);
- useEffect(()=>{
-  if(!db||!empresaId)return;
-  let ativo=true,consultando=false;
-  async function carregar(){
-   if(!db||!ativo||consultando||document.visibilityState!=="visible")return;
-   consultando=true;
-   try{
-   const {data:{session}}=await db.auth.getSession();if(!session)return;
-   const r=await fetchGuia('/api/funcionarios/recuperacao/admin?empresaId='+encodeURIComponent(empresaId),{headers:{Authorization:'Bearer '+session.access_token},cache:'no-store'});
-   if(!r.ok)return;const d=await r.json();if(ativo)setSolicitacoes(d.solicitacoes||[]);
-   }catch(e){if(ativo)setErro(e instanceof Error?e.message:"Falha ao consultar recuperações.");}finally{consultando=false;}
-  }
-  void carregar();const intervalo=setInterval(()=>void carregar(),30000);
-  return()=>{ativo=false;clearInterval(intervalo)};
- },[empresaId]);
+ useEffect(()=>{if(!aberto)return;let ativo=true;(async()=>{if(!db||!empresaId)return;const {data:{session}}=await db.auth.getSession();if(!session)return;const r=await fetchGuia('/api/funcionarios?empresaId='+encodeURIComponent(empresaId),{headers:{Authorization:'Bearer '+session.access_token}});if(!r.ok)return;const d=await r.json();if(ativo){const admins=(d.usuarios||[]).filter((u:Funcionario)=>u.papel==='administrador'&&u.ativo);setAdministradores(admins);setAdminId(admins[0]?.id||'')}})().catch(e=>{if(ativo)setErro(e instanceof Error?e.message:"Falha ao consultar administradores.")});return()=>{ativo=false}},[empresaId,aberto]);
  async function acao(action:'listar'|'decidir',id?:string,decisao?:'aprovar'|'recusar'){
   if(!db||!adminId||!pin){setErro('Selecione o administrador e informe seu PIN');return}
   setOcupado(true);setErro('');setCodigo('');

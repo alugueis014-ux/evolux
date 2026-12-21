@@ -845,9 +845,31 @@ button.ev-saida-dinheiro:focus-visible {
     width: 132px;
   }
 }
-@media (max-width: 900px) {
-  .ev-dashboard .ev-header-inner { display: flex !important; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 1100px) {
+  .ev-dashboard .ev-header-inner { display: flex !important; flex-wrap: wrap; justify-content: flex-end; gap: 8px !important; padding-inline: 12px !important; }
   .ev-dashboard .ev-header-inner > .ev-brand { flex: 1 0 100%; }
+}
+@media (max-width: 900px) {
+  .ev-dashboard .ev-header-inner .ev-company { width: 150px; }
+  .ev-dashboard .ev-header-inner .ev-user { width: 150px; max-width: 150px; }
+  .ev-dashboard .ev-header-inner .ev-top-notificacoes { width: 212px; }
+  .ev-dashboard .ev-header-inner .ev-top-alertas { width: 132px; }
+  .ev-dashboard .ev-header-inner .ev-top-conta-acao { --ev-largura-acao-topo: 122px; flex-basis: 122px; inline-size: 122px; width: 122px; }
+}
+@media (max-width: 650px) {
+  .ev-dashboard .ev-header-inner { justify-content: stretch; }
+  .ev-dashboard .ev-header-inner > :is(.ev-company,.ev-user,.ev-top-notificacoes,.ev-top-conta-acao) { flex: 1 1 100%; width: 100%; max-width: 100%; }
+  .ev-dashboard .ev-header-inner .ev-top-notificacoes { width: 100%; }
+}
+@media (max-height: 720px) {
+  :is(.ev-product-overlay,.ev-cli-overlay,.ev-cli-form-overlay,.ev-supplier-overlay,.ev-xml-overlay,.ev-ne-overlay,.ev-fin-overlay,.ev-fin-detail-overlay,.ev-desp-overlay,.ev-fp-overlay,.ev-bol-overlay,.ev-turno-overlay,.ev-caderno-overlay,.ev-link-overlay,.ev-venda-overlay) {
+    align-items: start !important;
+    overflow: auto !important;
+    padding: 6px !important;
+  }
+  :is(.ev-product-modal,.ev-form-modal,.ev-cli-modal,.ev-cli-form-modal,.ev-supplier-modal,.ev-supplier-form-modal,.ev-xml-modal,.ev-ne-modal,.ev-fin-modal,.ev-fin-detail-modal,.ev-desp-window,.ev-desp-form-window,.ev-fp-window,.ev-bol,[role="dialog"]) {
+    max-height: calc(100dvh - 12px) !important;
+  }
 }
 .ev-product-heading button:hover:not(:disabled) {
   background: #991b1b !important;

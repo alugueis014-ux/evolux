@@ -2,6 +2,12 @@ export type Receb={id:string;valor:number;principal:number;encargos:number;forma
 export type Parcela={id:string;numero:number;valor:number;vencimento:string};
 export type Divida={
  venda_id:string; criado_em:string; valor:number;
+  origem?:'pdv'|'legado'|string|null;
+  valor_original?:number|null;
+  valor_pago_anterior?:number|null;
+  data_venda?:string|null;
+  referencia_externa?:string|null;
+  observacoes?:string|null;
  clientes:{nome:string;documento:string|null}|null;
  vendas?:{numero:number;situacao:string}|null;
  cancelamentos?:{id:string;criado_em:string;motivo:string|null;situacao_estorno:string|null;valor_original:number|null}[];
@@ -36,8 +42,13 @@ export function resumoCrediario(rows:Divida[]){
 export function historicoCrediario(rows:Divida[]){
  const agora=hoje();
  return rows.flatMap(d=>{
-  const venda=d.vendas?.numero ? 'Venda nº '+d.vendas.numero : 'Venda no crediário';
-  const itens=[{id:d.venda_id,tipo:'compra',titulo:'Compra no crediário',data:d.criado_em,valor:Number(d.valor),detalhe:venda}];
+  const venda=d.origem==='legado'
+   ? ['Venda antiga',d.referencia_externa?`Referência ${d.referencia_externa}`:null].filter(Boolean).join(' · ')
+   : d.vendas?.numero ? 'Venda nº '+d.vendas.numero : 'Venda no crediário';
+  const detalheLegado=d.origem==='legado'
+   ? [`Original ${Number(d.valor_original??Number(d.valor)+Number(d.valor_pago_anterior||0)).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}`,Number(d.valor_pago_anterior||0)>0?`Recebido antes ${Number(d.valor_pago_anterior).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}`:null,d.observacoes].filter(Boolean).join(' · ')
+   : venda;
+  const itens=[{id:d.venda_id,tipo:'compra',titulo:d.origem==='legado'?'Dívida antiga cadastrada':'Compra no crediário',data:d.data_venda?`${d.data_venda}T12:00:00-03:00`:d.criado_em,valor:Number(d.valor),detalhe:d.origem==='legado'?`${venda} · Saldo cadastrado ${Number(d.valor).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} · ${detalheLegado}`:detalheLegado}];
   for(const cancelamento of d.cancelamentos??[]){
    itens.push({id:cancelamento.id,tipo:'cancelamento',titulo:'Venda cancelada',data:cancelamento.criado_em,
     valor:Number(cancelamento.valor_original??d.valor),
