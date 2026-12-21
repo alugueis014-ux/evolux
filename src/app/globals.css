@@ -536,8 +536,8 @@ dialog::backdrop {
   gap: 8px;
   flex: 0 0 var(--ev-largura-acao-topo, 148px);
   inline-size: var(--ev-largura-acao-topo, 148px);
-  block-size: 44px !important;
-  min-height: 44px !important;
+  block-size: 60px !important;
+  min-height: 60px !important;
   padding: 0 10px !important;
   white-space: nowrap;
   line-height: 1;
@@ -756,8 +756,8 @@ button.ev-saida-dinheiro:focus-visible {
 }
 .ev-dashboard .ev-header-inner > :is(.ev-company,.ev-user,.ev-top-notificacoes,.ev-top-conta-acao) {
   box-sizing: border-box;
-  height: 48px !important;
-  min-height: 48px !important;
+  height: 60px !important;
+  min-height: 60px !important;
   align-self: center !important;
   margin-block: 0 !important;
 }
@@ -779,6 +779,15 @@ button.ev-saida-dinheiro:focus-visible {
   border-radius: 9px;
   background: #ffffff14;
   overflow: hidden;
+}
+.ev-dashboard .ev-header-inner .ev-user.ev-user-card {
+  box-sizing: border-box !important;
+  height: 60px !important;
+  min-height: 60px !important;
+  border: 2px solid #7fa3d9 !important;
+  border-radius: 10px !important;
+  background: #183665 !important;
+  box-shadow: 0 1px 5px #00112b66, inset 0 1px 0 #ffffff2b !important;
 }
 .ev-dashboard .ev-header-inner .ev-user > svg {
   flex: 0 0 20px;
@@ -811,8 +820,8 @@ button.ev-saida-dinheiro:focus-visible {
 .ev-dashboard .ev-header-inner .ev-push-controle,
 .ev-dashboard .ev-header-inner .ev-push-controle > button,
 .ev-dashboard .ev-header-inner .ev-top-alertas {
-  height: 48px !important;
-  min-height: 48px !important;
+  height: 60px !important;
+  min-height: 60px !important;
 }
 .ev-dashboard .ev-header-inner .ev-push-controle > button { width: 96px; justify-content: center; padding-inline: 8px !important; }
 .ev-dashboard .ev-header-inner .ev-top-alertas { width: 156px; justify-content: center; }
@@ -826,6 +835,7 @@ button.ev-saida-dinheiro:focus-visible {
   .ev-dashboard .ev-header-inner { grid-template-columns: minmax(120px,1fr) 170px 180px 240px 132px 132px; gap: 8px !important; }
   .ev-dashboard .ev-header-inner .ev-company { width: 170px; }
   .ev-dashboard .ev-header-inner .ev-user { width: 180px; max-width: 180px; }
+  .ev-dashboard .ev-header-inner .ev-user.ev-user-card { height: 60px !important; min-height: 60px !important; }
   .ev-dashboard .ev-header-inner .ev-top-notificacoes { width: 240px; }
   .ev-dashboard .ev-header-inner .ev-top-alertas { width: 140px; }
   .ev-dashboard .ev-header-inner .ev-top-conta-acao {

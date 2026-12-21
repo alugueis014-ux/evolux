@@ -1003,7 +1003,7 @@ export default function Dashboard() {
           disabled={loading||!empresaId} onClick={()=>abrirJanela("empresa")}>
           <Icon name="home" size={20}/><span>{loading ? "Carregando empresa..." : nome || "Empresa"}</span>
         </button>
-        <div className="ev-user" aria-label={`Usuário conectado: ${usuario || "Usuário"}`} title={`Usuário conectado: ${usuario || "Usuário"}`}><Icon name="users" size={20}/><span><strong>{usuario || "Usuário"}</strong><small>Conta autenticada</small></span></div>
+        <div className="ev-user ev-user-card" aria-label={`Usuário conectado: ${usuario || "Usuário"}`} title={`Usuário conectado: ${usuario || "Usuário"}`}><Icon name="users" size={20}/><span><strong>{usuario || "Usuário"}</strong><small>Conta autenticada</small></span></div>
         <CentralAutorizacoes pronto={!loading&&!!empresaId} onAviso={setAviso} baixo={estoqueErro?null:baixo} validade={estoqueErro?null:validadeAlertas} onEstoque={setRelatorioAberto} alertas={kpis?.alertas??null} onBoletos={()=>abrirContasPagar("alertas")}/>
         <button className="ev-top-exit ev-top-conta-acao" type="button" onClick={()=>void trocarUsuario()} disabled={trocandoUsuario}><Icon name="users" size={19}/>{trocandoUsuario?'Trocando...':'Trocar usuário'}</button>
         <button className="ev-top-exit ev-top-conta-acao ev-top-sair" type="button" onClick={sair} disabled={saindo}><Icon name="logout" size={19}/>{saindo ? "Saindo..." : "Sair"}</button>
