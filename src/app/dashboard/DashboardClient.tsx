@@ -1,5 +1,4 @@
 "use client";
-import {avisoValidadeCertificado} from "@/lib/validade-certificado";
 import type {FiltroInicialBoletos} from "./Boletos";
 import {pesquisarProdutos} from "@/lib/produtos-client";
 
@@ -33,8 +32,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 const FornecedoresModal = dynamic(() => import("./FornecedoresModal"));
 const ConfiguracoesVendas = dynamic(() => import("./ConfiguracoesVendas"));
-const CertificadoDigital = dynamic(() => import("./CertificadoDigital"));
-const NotasSefaz = dynamic(() => import("./NotasSefaz"));
 const ImportarXmlModal = dynamic(() => import("./ImportarXmlModal"));
 const NotasEntradaModal = dynamic(() => import("./NotasEntradaModal"));
 const ClientesModal = dynamic(() => import("./ClientesModal"));
@@ -246,7 +243,8 @@ const termosBuscaMenu:Record<string,string>={
   "Receitas":"cadastro lançar nova receita entradas",
   "Produtos":"consulta de estoque cadastro produtos",
   "Caderno":"estoque conferência corrigir saldo produtos vendidos lista compras reposição",
-  "Bancos e contas bancárias":"bradesco banco do brasil consulta de saldos saldo dinheiro bancos",
+  "Bancos e contas bancárias":"cadastro banco conta agência",
+  "Saldos bancários":"consultar saldo banco conta extrato",
   "Importar XML de entrada":"nfe nota fiscal entrada compras",
   "Consultar notas de entrada":"nfe nota fiscal consulta compras",
   "Conversão de embalagens":"caixa cartela fracionamento",
@@ -323,6 +321,7 @@ export default function Dashboard() {
   const [filtroBoletos,setFiltroBoletos]=useState<FiltroInicialBoletos>("todos");
   const [unidadesAbertas,setUnidadesAbertas]=useState(false);
   const [bancosAberto,setBancosAberto]=useState(false);
+  const [bancosModo,setBancosModo]=useState<"cadastro"|"saldos">("saldos");
   const [backupAberto,setBackupAberto]=useState(false);
   const [backupUltimo,setBackupUltimo]=useState("");
   const tokenGestao=useCallback(async()=>{const s=await supabase?.auth.getSession();if(!s?.data.session)throw Error("Sessão expirada");return s.data.session.access_token;},[]);
@@ -356,32 +355,12 @@ export default function Dashboard() {
   const [importacaoXmlAberta, setImportacaoXmlAberta] = useState(false);
   const [notasEntradaAbertas, setNotasEntradaAbertas] = useState(false);
   const [configuracoesAbertas,setConfiguracoesAbertas]=useState(false);
-  const [certificadoAberto,setCertificadoAberto]=useState(false);
-  const [notasSefazAberto,setNotasSefazAberto]=useState(false);
-  const [xmlSefaz,setXmlSefaz]=useState<File>();
   const [menuNotasAberto,setMenuNotasAberto]=useState(false);
   const [pesquisaProduto, setPesquisaProduto] = useState("");
    const [ordenacaoProdutos, setOrdenacaoProdutos] = useState<{campo: "codigo" | "codigo_barras" | "descricao" | "preco_custo" | "preco_venda" | "estoque_atual"; direcao: "asc" | "desc"} | null>(null);
    const alternarOrdenacao = (campo: "codigo" | "codigo_barras" | "descricao" | "preco_custo" | "preco_venda" | "estoque_atual") => setOrdenacaoProdutos(atual => atual?.campo === campo ? {campo, direcao: atual.direcao === "asc" ? "desc" : "asc"} : {campo, direcao: "asc"});
    const tituloOrdenavel = (campo: "codigo" | "codigo_barras" | "descricao" | "preco_custo" | "preco_venda" | "estoque_atual", titulo: string) => <button type="button" className="ev-ean-sort" onClick={() => alternarOrdenacao(campo)} title={`Ordenar por ${titulo}`} aria-label={`Ordenar por ${titulo}${ordenacaoProdutos?.campo === campo ? `, ordem ${ordenacaoProdutos.direcao === "asc" ? "crescente" : "decrescente"}` : ""}`}>{titulo} <span aria-hidden="true">{ordenacaoProdutos?.campo === campo ? (ordenacaoProdutos.direcao === "asc" ? "↑" : "↓") : "↕"}</span></button>;
   const [empresaId, setEmpresaId] = useState("");
-  const [validadeA1,setValidadeA1]=useState<string|null>(null);
-  useEffect(()=>{
-    if(!empresaId||certificadoAberto)return;
-    const controller=new AbortController();
-    async function consultar(){
-      try{
-        const acesso=await tokenGestao();
-        const r=await fetchGuia("/api/sefaz?certificado=1",{headers:{Authorization:"Bearer "+acesso},signal:controller.signal,cache:"no-store"});
-        const d=r.ok?await r.json():null;
-        if(!controller.signal.aborted)setValidadeA1(d?.cadastro?.validade??null);
-      }catch{}
-    }
-    void consultar();
-    window.addEventListener("focus",consultar);
-    return ()=>{controller.abort();window.removeEventListener("focus",consultar);};
-  },[empresaId,certificadoAberto,tokenGestao]);
-  const avisoA1=avisoValidadeCertificado(validadeA1);
   useEffect(()=>{
     if(!empresaId)return;
     let ativo=true,consultando=false;
@@ -962,7 +941,7 @@ export default function Dashboard() {
 
   const menusPrincipais:ReadonlyArray<readonly [MenuPrincipal,readonly OpcaoMenu[]]>=[
     ["Cadastros",[
-      ["Bancos e contas bancárias","wallet",()=>setBancosAberto(true)],
+      ["Bancos e contas bancárias","wallet",()=>{setBancosModo("cadastro");setBancosAberto(true);} ],
       ["Despesas e Receitas","file",()=>abrirJanela("despesas")],
       ["Clientes","users",()=>abrirJanela("clientes")],
       ["Formas e taxas de pagamento","wallet",()=>abrirJanela("pagamentos")],
@@ -982,12 +961,12 @@ export default function Dashboard() {
       ["Balanço e balancete","book",()=>void abrirRelatorio("balancete")],
       ["Lançamento Despesas/Receitas","wallet",()=>setLancamentosAberto(true)],
       ["Contas a pagar e a receber","file",()=>abrirContasPagar()],
+      ["Saldos bancários","wallet",()=>{setBancosModo("saldos");setBancosAberto(true);} ],
 
       ["Relatório de taxas de cartões","file",()=>void abrirRelatorio("gerencial:taxas")],
     ]],
     ["Gestão",[
       ["Configurações do sistema","file",()=>setConfiguracoesAbertas(true)],
-      ["Certificado digital","file",()=>setCertificadoAberto(true)],
       ["Backup de cadastros","cloud",()=>setBackupAberto(true)],
       ["Dados da empresa","home",()=>abrirJanela("empresa")],
       ["Histórico de acessos","users",()=>void abrirRelatorio("acessos")],
@@ -1024,7 +1003,7 @@ export default function Dashboard() {
           disabled={loading||!empresaId} onClick={()=>abrirJanela("empresa")}>
           <Icon name="home" size={20}/><span>{loading ? "Carregando empresa..." : nome || "Empresa"}</span>
         </button>
-        <div className="ev-user"><Icon name="users" size={20}/><span>{usuario || "Usuário"}<small>Conta autenticada</small></span></div>
+        <div className="ev-user" aria-label={`Usuário conectado: ${usuario || "Usuário"}`} title={`Usuário conectado: ${usuario || "Usuário"}`}><Icon name="users" size={20}/><span><strong>{usuario || "Usuário"}</strong><small>Conta autenticada</small></span></div>
         <CentralAutorizacoes pronto={!loading&&!!empresaId} onAviso={setAviso} baixo={estoqueErro?null:baixo} validade={estoqueErro?null:validadeAlertas} onEstoque={setRelatorioAberto} alertas={kpis?.alertas??null} onBoletos={()=>abrirContasPagar("alertas")}/>
         <button className="ev-top-exit ev-top-conta-acao" type="button" onClick={()=>void trocarUsuario()} disabled={trocandoUsuario}><Icon name="users" size={19}/>{trocandoUsuario?'Trocando...':'Trocar usuário'}</button>
         <button className="ev-top-exit ev-top-conta-acao ev-top-sair" type="button" onClick={sair} disabled={saindo}><Icon name="logout" size={19}/>{saindo ? "Saindo..." : "Sair"}</button>
@@ -1057,10 +1036,6 @@ export default function Dashboard() {
         <div className="ev-intro"><h1><Icon name="home" size={29}/> Painel de Gestão <button type="button" className="ev-painel-olho" aria-label={ocultarPainel?"Mostrar informações do painel":"Ocultar informações do painel"} title={ocultarPainel?"Mostrar informações":"Ocultar informações"} onClick={()=>setOcultarPainel(v=>!v)}><Icon name={ocultarPainel?"eye-off":"eye"} size={22}/></button></h1><p>{loading ? "Carregando dados da empresa..." : `Bem-vindo à ${nome}. Acompanhe os principais recursos da sua empresa.`}</p></div>
         {aviso && <div className="ev-info" role="status"><span>{aviso}</span><button type="button" onClick={() => setAviso("")} aria-label="Fechar aviso">×</button></div>}
         {pendente && <div className="ev-pending"><strong>Cadastro da empresa incompleto.</strong> Complete os dados quando puder. <Link href="/completar-cadastro">Completar cadastro →</Link></div>}
-        {avisoA1&&<div className={avisoA1.vencido?"ev-error":"ev-pending"} role="status">
-          <strong>{avisoA1.texto}</strong>{" "}
-          <button type="button" onClick={()=>setCertificadoAberto(true)}>Abrir Certificado digital</button>
-        </div>}
         {erroKpis&&<div className="ev-error" role="alert">{erroKpis}</div>}
         <div className="ev-kpis ev-kpis-real">
           {([
@@ -1077,7 +1052,7 @@ export default function Dashboard() {
           if(tipo==="Caixa")abrirJanela("caixa");
           else if(tipo==="Crediário")setContasAba("receber");
           else if(tipo==="Estoque")setRelatorioAberto("reposicao");
-          else if(tipo==="Bancos"){setBancosAberto(true);}
+          else if(tipo==="Bancos"){setBancosModo("saldos");setBancosAberto(true);}
           else if(tipo==="Financeiro")abrirContasPagar();
           else setRelatorioAberto("vendas-rapido");
         }}/>}
@@ -1118,7 +1093,7 @@ export default function Dashboard() {
     {contasAba==="pagar"&&<Boletos iniciarNovo={novaDespesaDireta} key={filtroBoletos} filtroInicial={filtroBoletos} fechar={fecharContas} token={tokenGestao} abas={<AbasContas ativa={contasAba} selecionar={setContasAba}/>}/>}
     {contasAba==="receber"&&<Crediario fechar={fecharContas} token={tokenGestao} cliente={clienteCrediario} vencidosInicial={crediarioSoVencidos} abas={<AbasContas ativa={contasAba} selecionar={setContasAba}/>}/>}
     {unidadesAbertas&&empresaId&&<UnidadesMedida empresaId={empresaId} fechar={()=>setUnidadesAbertas(false)} token={tokenGestao}/>}
-    {bancosAberto&&<Bancos fechar={()=>setBancosAberto(false)} token={tokenGestao} cadastro/>}
+    {bancosAberto&&<Bancos fechar={()=>setBancosAberto(false)} token={tokenGestao} cadastro={bancosModo==="cadastro"}/>}
     {lancamentosAberto&&<div className="ev-product-overlay"><section className="ev-caixa-modal ev-caixa-modal-compacto" role="dialog" aria-modal="true" aria-labelledby="ev-lancamentos-titulo" onKeyDown={e=>{if(e.key==="Escape")setLancamentosAberto(false);}}>
       <CabecalhoModalCaixa id="ev-lancamentos-titulo" titulo="Lançamento Despesas/Receitas" fechar={()=>setLancamentosAberto(false)} atalhoEsc focarAcao/>
       <div className="ev-financeiro-opcoes ev-livro-opcoes">
@@ -1239,14 +1214,11 @@ export default function Dashboard() {
       <div className="ev-financeiro-opcoes">
         <button type="button" onClick={()=>abrirJanela("xml")}>Importar XML de entrada</button>
         <button type="button" onClick={()=>abrirJanela("entradas")}>Consultar notas de entrada</button>
-        <button type="button" onClick={()=>{setMenuNotasAberto(false);setNotasSefazAberto(true);}}>Notas recebidas da SEFAZ</button>
       </div>
     </section></div>}
     {notasEntradaAbertas && <NotasEntradaModal empresaId={empresaId} onClose={()=>setNotasEntradaAbertas(false)} />}
     {configuracoesAbertas && <ConfiguracoesVendas token={tokenGestao} fechar={()=>setConfiguracoesAbertas(false)}/>}
-    {certificadoAberto && <CertificadoDigital token={tokenGestao} fechar={()=>setCertificadoAberto(false)}/>}
-    {notasSefazAberto && <NotasSefaz token={tokenGestao} fechar={()=>setNotasSefazAberto(false)} abrir={arquivo=>{setXmlSefaz(arquivo);setNotasSefazAberto(false);setImportacaoXmlAberta(true);}}/>}
-    {importacaoXmlAberta && <ImportarXmlModal arquivoInicial={xmlSefaz} onCadastrar={(dados,onSaved,onCancel)=>{setOrigemXml({fornecedorId:dados.fornecedorId,codigo:dados.codigo,onSaved,onCancel});setEditandoId(null);setAbaProduto("dados");setVencimento("");setFormErro("");setFormProduto({...formInicial,descricao:dados.descricao,codigo_barras:dados.ean,unidade:dados.unidade,preco_custo:dados.custo,preco_custo_st:dados.custoSt});setCadastroAberto(true);}} onClose={() => {setImportacaoXmlAberta(false);setXmlSefaz(undefined);}} />}
+    {importacaoXmlAberta && <ImportarXmlModal onCadastrar={(dados,onSaved,onCancel)=>{setOrigemXml({fornecedorId:dados.fornecedorId,codigo:dados.codigo,onSaved,onCancel});setEditandoId(null);setAbaProduto("dados");setVencimento("");setFormErro("");setFormProduto({...formInicial,descricao:dados.descricao,codigo_barras:dados.ean,unidade:dados.unidade,preco_custo:dados.custo,preco_custo_st:dados.custoSt});setCadastroAberto(true);}} onClose={() => setImportacaoXmlAberta(false)} />}
     <style jsx global>{`
       .ev-kpis[hidden],.ev-bottom-grid[hidden],.ev-painel-pendencias[hidden]{display:none!important}.ev-painel-olho{display:grid;place-items:center;width:38px;height:36px;border:1px solid #cbd8e8;border-radius:8px;background:white;color:#10264c;cursor:pointer}.ev-valor-oculto{letter-spacing:.18em;white-space:nowrap}
       .ev-company.ev-company-link{color:inherit;font:inherit;cursor:pointer;text-align:left}

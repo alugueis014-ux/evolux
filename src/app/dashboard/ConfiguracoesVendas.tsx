@@ -31,6 +31,15 @@ export default function ConfiguracoesVendas({token,fechar}:{token:()=>Promise<st
     void carregar();
     return ()=>controller.abort();
   },[token]);
+  useEffect(()=>{
+    const salvarF12=(e:KeyboardEvent)=>{
+      if(e.key!=="F12"||!regras||!alterado||salvando)return;
+      e.preventDefault();e.stopPropagation();
+      (document.getElementById("ev-regras-vendas-form") as HTMLFormElement|null)?.requestSubmit();
+    };
+    window.addEventListener("keydown",salvarF12,true);
+    return()=>window.removeEventListener("keydown",salvarF12,true);
+  },[regras,alterado,salvando]);
   async function salvar(e:FormEvent){
     e.preventDefault();
     if(!regras||salvando||!alterado)return;
@@ -48,7 +57,7 @@ export default function ConfiguracoesVendas({token,fechar}:{token:()=>Promise<st
   return <div className="ev-product-overlay"><section className="ev-caixa-modal ev-regras-vendas" role="dialog" aria-modal="true"
     aria-labelledby="ev-regras-titulo" onKeyDown={e=>{if(e.key==="Escape"&&!salvando)fechar();}}>
     <CabecalhoModalCaixa id="ev-regras-titulo" titulo="Configurações do sistema" fechar={fechar} desabilitado={salvando} atalhoEsc focarAcao/>
-    <form onSubmit={salvar}>
+    <form id="ev-regras-vendas-form" onSubmit={salvar}>
       {erro&&<p className="ev-regras-erro" role="alert">{erro}</p>}
       <div className="ev-regras-titulo"><h3>Vendas e PDV</h3></div>
       {!regras&&!erro&&<p role="status">Carregando configurações…</p>}
@@ -76,9 +85,9 @@ export default function ConfiguracoesVendas({token,fechar}:{token:()=>Promise<st
         </div>
         <div className="ev-regras-rodape">
           <div role="status" className={alterado?"ev-regras-pendente":"ev-regras-salvas"}>
-            {salvando?"Salvando…":alterado?"Alterações não salvas":aviso||"Configurações em dia"}
+            {salvando?"Salvando…":alterado?"Alterações não salvas":aviso}
           </div>
-          <button type="submit" disabled={!alterado||salvando}>{salvando?"Salvando…":"Salvar configurações"}</button>
+          <button type="submit" disabled={!alterado||salvando}>{salvando?"Salvando…":"Salvar configurações (F12)"}</button>
         </div>
       </fieldset>}
     </form>

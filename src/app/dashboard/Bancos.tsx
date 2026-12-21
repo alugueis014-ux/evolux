@@ -238,36 +238,37 @@ export default function Bancos({fechar,token,cadastro=false,conciliacao=false}:{
   }
 
   return <div className="ev-bank-overlay ev-caixa-modal-fundo"><section className={`ev-bank ev-caixa-modal${cadastro?" ev-bank-cadastro":""}`} role="dialog" aria-modal="true" aria-labelledby="ev-bancos-titulo">
-    <CabecalhoModalCaixa atalhoEsc id="ev-bancos-titulo" titulo={conciliacao?'Conciliação - Movimentação de caixa':cadastro?'Contas bancárias':'Saldos bancários'} fechar={fechar} desabilitado={busy}/>
+    <CabecalhoModalCaixa atalhoEsc id="ev-bancos-titulo" titulo={conciliacao?'Conciliação - Movimentação de caixa':cadastro?'Cadastro de bancos e contas':'Saldos bancários'} fechar={fechar} desabilitado={busy}/>
     <main>
       {erro&&<p role="alert" className="ev-error">{erro}</p>}
       {aviso&&<p role="status" className="ev-bank-aviso">{aviso}</p>}
-      {!conciliacao&&<div className="ev-bank-actions ev-bank-topo">
-        <label>{cadastro?'Saldo até':'Data do extrato'} <input type="date" max={hoje()} value={data} disabled={!!form||busy} onChange={e=>{if(e.target.value){A('');E('');L(true);SE('');D(e.target.value);}}}/></label>
+      {!conciliacao&&!cadastro&&<div className="ev-bank-actions ev-bank-topo">
+        <label>Data do extrato <input type="date" max={hoje()} value={data} disabled={!!form||busy} onChange={e=>{if(e.target.value){A('');E('');L(true);SE('');D(e.target.value);}}}/></label>
         <button type="button" disabled={busy||!!form||carregando} onClick={recarregar}>Atualizar</button>
         {!carregando&&(!erro||contas.length>0)&&<div className="ev-bank-consolidado">
           <span>Saldo consolidado</span>
           <strong>{exibirSaldo(consolidado)}</strong>
         </div>}
       </div>}
-      {carregando?<p role="status">Consultando saldos…</p>:!conciliacao&&(!erro||contas.length>0)?<div className="ev-bank-cards">
-        {contas.map(c=><button type="button" key={c.id} aria-pressed={selecionada===c.id} disabled={!!form||busy}
+      {carregando?<p role="status">{cadastro?'Carregando bancos e contas…':'Consultando saldos…'}</p>:!conciliacao&&(!erro||contas.length>0)?<div className="ev-bank-cards">
+        {contas.map(c=><button type="button" key={c.id} data-tipo={c.tipo} data-ativo={c.ativo} aria-pressed={selecionada===c.id} disabled={!!form||busy}
           title={[c.nome,c.conta,!c.ativo?'Inativa':null].filter(Boolean).join(' · ')} onClick={()=>{S(c.id);SE('');}}>
           <span className="ev-bank-card-nome">{c.nome}</span>
           {selecionada===c.id&&<svg className="ev-bank-card-check" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none">
             <path d="m4 10 4 4 8-8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>}
-          <span className="ev-bank-card-conta">{[c.conta||(c.tipo==='caixa físico'?'Dinheiro':''),!c.ativo?'Inativa':''].filter(Boolean).join(' · ')}</span>
-          <strong>{exibirSaldo(saldoConta(c))}</strong>
+          <span className="ev-bank-card-conta">{cadastro?(c.ativo?'Ativa':'Inativa'):[c.conta||(c.tipo==='caixa físico'?'Dinheiro':''),!c.ativo?'Inativa':''].filter(Boolean).join(' · ')}</span>
+          {cadastro?<span className="ev-bank-card-status">{c.tipo==='caixa físico'?'Caixa físico':c.tipo}</span>:<strong>{exibirSaldo(saldoConta(c))}</strong>}
         </button>)}
-        {!caixaPrincipal&&<article className="ev-bank-total">
+        {!cadastro&&!caixaPrincipal&&<article className="ev-bank-total">
           <span className="ev-bank-card-nome">Caixa da loja</span>
           <span className="ev-bank-card-conta">Dinheiro</span>
           <strong>{exibirSaldo(saldoDinheiro)}</strong>
         </article>}
       </div>:null}
-      {!carregando&&dinheiroLivro?.pendencias.length ? <p role="status">Saldo em dinheiro parcial. Há fechamentos pendentes de conferência.</p> : null}
-      {!carregando&&dinheiroLivro===null&&<p role="status">Saldo do Livro de Caixa indisponível. Atualize para tentar novamente.</p>}
+      {cadastro&&!carregando&&!erro&&!contas.length&&<p>Nenhum banco ou conta cadastrado. Use “Nova conta” para começar.</p>}
+      {!cadastro&&!carregando&&dinheiroLivro?.pendencias.length ? <p role="status">Saldo em dinheiro parcial. Há fechamentos pendentes de conferência.</p> : null}
+      {!cadastro&&!carregando&&dinheiroLivro===null&&<p role="status">Saldo do Livro de Caixa indisponível. Atualize para tentar novamente.</p>}
       {!cadastro&&!carregando&&caixaSelecionado&&conta?.id===caixaPrincipal?.id&&entradasDinheiro!==null&&<p>
         Dinheiro dos fechamentos aprovados · {moeda(entradasDinheiro)}. Saldo inicial e movimentações do caixa · {moeda(saldoPorConta.get(conta.id)||0)}.
       </p>}
@@ -281,6 +282,7 @@ export default function Bancos({fechar,token,cadastro=false,conciliacao=false}:{
         <div className="ev-bank-actions"><button type="button" disabled={carregando} onClick={recarregar}>Atualizar</button><button type="button" className="ev-bank-secundario" onClick={()=>{setTipoMovimento('');setEstadoConciliacao('');setBuscaMovimento('');if(inicioExtrato!==hoje().slice(0,8)+'01'||data!==hoje()){E('');L(true);SE('');setInicioExtrato(hoje().slice(0,8)+'01');D(hoje());}}}>Limpar filtros</button></div>
       </fieldset>}
       {!conciliacao&&<div className="ev-bank-actions">
+        {cadastro&&<>
         <button type="button" disabled={busy||!!form} onClick={()=>{E('');A('');F({acao:'novo',data_inicial:hoje(),saldo_inicial:'0',tipo:'corrente'});}}>Nova conta</button>
         <button type="button" disabled={!conta||busy||!!form||!pdvDisponivel} onClick={()=>{
           if(!conta)return;
@@ -288,8 +290,11 @@ export default function Bancos({fechar,token,cadastro=false,conciliacao=false}:{
           const [numero,conta_digito]=extrairDigito(conta.conta||'');
           F({acao:'editar',banco_id:conta.id,nome:conta.nome,agencia,agencia_digito,conta:numero,conta_digito,tipo:conta.tipo});
         }}>Editar conta</button>
+        </>}
+        {!cadastro&&<>
         <button type="button" disabled={!contas.some(c=>c.ativo&&c.tipo!=='caixa físico')||busy||!!form||!pdvDisponivel} onClick={()=>{E('');F({acao:'destino_pdv',banco_id:destinoPdv,...(destinosSeparados?{banco_cartao_id:destinoCartoes||destinoPdv}:{}),...(destinosPorModalidade?{banco_debito_id:destinoDebito||destinoCartoes||destinoPdv}:{}),cartoes_automaticos:cartoesAutomaticos?'1':'0'});}}>Destino do PDV</button>
         {Object.entries(acoes).map(([acao,nome])=><button type="button" key={acao} className={acao==="entrada"?undefined:"ev-saida-dinheiro"} disabled={!conta?.ativo||carregando||!!form||busy||(acao==='transferencia'&&!contas.some(c=>c.ativo&&c.id!==selecionada))} onClick={()=>{E('');A('');F({acao,banco_id:selecionada,data,valor:'',descricao:''});}}>{nome}</button>)}
+        </>}
       </div>}
       {form?<form onSubmit={e=>{e.preventDefault();void salvar();}}>
         <h3>{form.acao==='novo'?'Nova conta':form.acao==='editar'?'Editar conta':form.acao==='confirmar_repasse_pdv'?'Confirmar repasse da operadora':form.acao==='conciliar'?'Conciliar movimento':form.acao==='desconciliar'?'Desfazer conciliação':acoes[form.acao as keyof typeof acoes]+' · '+conta?.nome}</h3>
@@ -379,11 +384,18 @@ export default function Bancos({fechar,token,cadastro=false,conciliacao=false}:{
     .ev-bank-cards button[aria-pressed=true]{position:relative;background:#102f63;color:#fff;border-color:#102f63}
     .ev-bank-cards button[aria-pressed=true] .ev-bank-card-nome{padding-inline-end:20px}
     .ev-bank-cards button[aria-pressed=true] .ev-bank-card-conta{color:#d8e6fc}
+    .ev-bank-cards button[aria-pressed=true] .ev-bank-card-status{color:#d8e6fc}
     .ev-bank-card-check{position:absolute;inset:13px 12px auto auto;color:#d8e6fc}
     .ev-bank-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,168px),1fr))}
     .ev-bank-cards :is(button,article){display:grid;grid-template-rows:2.5em 1.25em auto;gap:4px;min-width:0;align-items:start;line-height:1.25}
     .ev-bank-card-nome{font-weight:700;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
     .ev-bank-card-conta{font-size:13px;color:#4a607d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ev-bank-card-status{font-size:14px;font-weight:700;color:#17643a;text-transform:capitalize}
+    .ev-bank-cards button:not([aria-pressed=true]){border-top:4px solid #1765d5}
+    .ev-bank-cards button[data-tipo="caixa físico"]:not([aria-pressed=true]){border-top-color:#d88900;background:#fff8e7}
+    .ev-bank-cards button[data-tipo="poupança"]:not([aria-pressed=true]){border-top-color:#087b42;background:#eef9f2}
+    .ev-bank-cards button[data-tipo="digital"]:not([aria-pressed=true]){border-top-color:#7545c7;background:#f6f1ff}
+    .ev-bank-cards button[data-ativo="false"]:not([aria-pressed=true]){border-top-color:#b42318;background:#fff1ef}
     .ev-bank-cards strong{margin:4px 0 0;font-size:clamp(17px,1.9vw,22px);line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
     .ev-bank-cadastro .ev-bank-actions:last-child{margin-bottom:0}
     .ev-bank-aviso{margin:0 0 12px;padding:9px 12px;background:#e7f5ec;color:#155e35;border-radius:8px}

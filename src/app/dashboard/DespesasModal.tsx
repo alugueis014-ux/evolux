@@ -51,7 +51,7 @@ function Categorias({empresaId,onClose,tipo,selecionarTipo}:{
       if (event.key === "F12" && formAberto) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!salvando) document.getElementById("ev-desp-form")?.requestSubmit();
+        if (!salvando) (document.getElementById("ev-desp-form") as HTMLFormElement | null)?.requestSubmit();
         return;
       }
       if (event.key !== "Escape") return;
