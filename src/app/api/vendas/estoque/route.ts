@@ -30,8 +30,8 @@ export async function POST(req:NextRequest){
     const regra=regras.data;
     if(!regra?.permitir_sem_estoque||!regra.vendedores_sem_estoque.includes(f.funcionarioId)||!regra.autorizado_por)
       return fail('Autorização do administrador necessária.',403,'AUTORIZACAO_NECESSARIA');
-    if(!Array.isArray(a.p_itens)||a.p_itens.some((i:{variacao_id?:string})=>!i||i.variacao_id))return fail('Itens inválidos.',400,'P0001');
-    const {data:d,error:de}=await c.admin.rpc('evolux_dados_autorizacao_estoque',{p_empresa:f.empresaId,p_turno:a.p_caixa_turno_id,p_operador:f.funcionarioId,p_usuario:c.user.id,p_itens:a.p_itens.map((i:{produto_id:string;quantidade:number})=>({id:i.produto_id,quantidade:i.quantidade}))});
+    if(!Array.isArray(a.p_itens)||a.p_itens.some((i:{produto_id?:string;variacao_id?:string;quantidade?:number})=>!i||(!i.produto_id)||!Number.isFinite(Number(i.quantidade))||Number(i.quantidade)<=0))return fail('Itens inválidos.',400,'P0001');
+    const {data:d,error:de}=await c.admin.rpc('evolux_dados_autorizacao_estoque',{p_empresa:f.empresaId,p_turno:a.p_caixa_turno_id,p_operador:f.funcionarioId,p_usuario:c.user.id,p_itens:a.p_itens.map((i:{produto_id:string;variacao_id?:string;quantidade:number})=>({id:i.variacao_id||i.produto_id,quantidade:i.quantidade}))});
     if(de)return fail(de.message,409,de.code);
     const {data:r,error:re}=await c.admin.from('evolux_autorizacoes_remotas').insert({
       empresa_id:f.empresaId,operador_id:f.funcionarioId,usuario_auth_id:c.user.id,administrador_id:regra.autorizado_por,
@@ -40,7 +40,8 @@ export async function POST(req:NextRequest){
     if(re||!r)return fail('Falha ao registrar a permissão de estoque.',503,'P0001');
     autorizacao=r.id;
    }
-   const {data,error}=await c.admin.rpc('evolux_finalizar_venda_autorizada',{p_empresa_id:f.empresaId,p_caixa_turno_id:a.p_caixa_turno_id,p_cliente_id:a.p_cliente_id,p_chave_operacao:a.p_chave_operacao,p_itens:a.p_itens,p_pagamentos:a.p_pagamentos,p_desconto:a.p_desconto,p_usuario:c.user.id,p_operador:f.funcionarioId,p_autorizacao:autorizacao});
+   const funcao=a.p_itens.some((i:{variacao_id?:string})=>!!i.variacao_id)?'evolux_finalizar_venda_grade_autorizada':'evolux_finalizar_venda_autorizada';
+   const {data,error}=await c.admin.rpc(funcao,{p_empresa_id:f.empresaId,p_caixa_turno_id:a.p_caixa_turno_id,p_cliente_id:a.p_cliente_id,p_chave_operacao:a.p_chave_operacao,p_itens:a.p_itens,p_pagamentos:a.p_pagamentos,p_desconto:a.p_desconto,p_usuario:c.user.id,p_operador:f.funcionarioId,p_autorizacao:autorizacao});
    if(error)return fail(error.message,409,error.code);
    return NextResponse.json({data});
   }

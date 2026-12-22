@@ -1747,7 +1747,7 @@ export default function PDV() {
       const normal=centavos(crediario)>0?await (async()=>{const sessionToken=await tokenCrediario();const r=await fetchGuia("/api/crediario",{method:"POST",headers:{Authorization:`Bearer ${sessionToken}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"venda",args,valor:centavos(crediario)/100,vencimento:vencimentoCrediario,parcelas:numeroParcelas})});const d=await r.json();return {data:d.data,error:r.ok?null:{message:d.error,code:d.codigo,details:"",hint:""}};})():await supabase.rpc(vendaComGrade ? "evolux_finalizar_venda_grade" : "evolux_finalizar_venda",args);
       let data=normal.data;
       let error: { message: string; code?: string; details: string; hint: string } | null = normal.error;
-      if(!vendaComGrade && !centavos(crediario) && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
+      if(!centavos(crediario) && error?.code==="P0001" && /estoque insuficiente/i.test(error.message)){
         const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("Sessão expirada.");
         const r=await fetchGuia("/api/vendas/estoque",{method:"POST",headers:{Authorization:`Bearer ${session.access_token}`,"Content-Type":"application/json"},body:JSON.stringify({acao:"finalizar",id:autorizacao?.id,args})});
         const d=await r.json();
@@ -1786,7 +1786,7 @@ export default function PDV() {
       if(rejeicaoConfirmada){
         setOperacaoEnviada(false);
         estoqueAutorizacao.current=null;
-        if(!vendaComGrade && /estoque insuficiente/i.test(mensagem)){
+        if(/estoque insuficiente/i.test(mensagem)){
           const regras=await consultarRegrasVenda().catch(()=>null);
           setErroPagamento(regras?.semEstoque===false?"Venda sem estoque desativada nas configurações da empresa.":mensagem);
           if(regras?.semEstoque!==false)void pedirAutorizacao("vender_sem_estoque");
